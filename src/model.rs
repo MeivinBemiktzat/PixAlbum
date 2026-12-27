@@ -16,7 +16,7 @@ impl Photo {
     pub fn name(&self) -> &str { self.path.rsplit(['\\', '/']).next().unwrap_or("") }
     fn big(&self) -> impl Iterator<Item = &Face> { let m = self.faces.iter().map(|f| f.r[2]).fold(0.0, f32::max); self.faces.iter().filter(move |f| f.r[2] > m * 0.4) }
     pub fn face_sharp(&self) -> f32 { let (mut s, mut n) = (0.0, 0.0); for f in self.big() { s += f.sharp; n += 1.0 } if n == 0.0 { -1.0 } else { s / n } }
-    pub fn blurry(&self) -> bool { self.done && if self.faces.is_empty() { self.q.sharp < 0.22 } else { self.face_sharp() < 0.30 && self.q.sharp < 0.34 } }
+    pub fn blurry(&self) -> bool { self.done && if self.faces.is_empty() { self.q.sharp < 0.19 } else { self.face_sharp() < 0.30 && self.q.sharp < 0.34 } }
     pub fn closed_eyes(&self) -> bool { self.big().any(|f| f.eyes >= 0.0 && f.eyes < 0.35 && f.sharp > 0.2 && f.look > 0.25) }
     pub fn looking(&self) -> bool { !self.faces.is_empty() && self.big().all(|f| f.look > 0.5 && !(0.0..0.35).contains(&f.eyes)) }
     pub fn smiling(&self) -> bool { let n = self.big().count(); n > 0 && self.big().filter(|f| f.smile > 0.5).count() * 2 >= n }

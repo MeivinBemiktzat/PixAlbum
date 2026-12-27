@@ -118,7 +118,7 @@ impl App {
     pub fn ask_ai(&mut self, act: Act, image: bool) {
         if self.st.key.is_empty() { self.ui.toast("כדי להשתמש ב־AI צריך להזין מפתח Gemini במסך ההגדרות", true); self.go(Scr::Settings); return; }
         if (image && self.st.consent_img) || (!image && self.st.consent_text) { self.acts.push(act); return; }
-        let (t, b) = if image { ("שליחת תמונה אחת ל־Google", "כדי להציע כיתוב, תישלח ל־Google Gemini התמונה המסומנת בלבד, בגרסה מוקטנת. שאר התמונות, שמות הקבצים ונתוני הפנים נשארים במחשב.") } else { ("שליחת טקסט ל־Google", "כדי לתכנן את האלבום יישלחו ל־Google Gemini ההוראה שכתבתם, שמות האנשים והמשפחות שהגדרתם, תאריכים ומספרי תמונות. לא תישלח אף תמונה.") }; self.modal = Modal::Consent { title: t.into(), body: b.into(), act, remember: true, image }
+        let (t, b) = if image { ("שליחת תמונה אחת ל־Google", "כדי להציע כיתוב, תישלח ל־Google Gemini התמונה המסומנת בלבד, בגרסה מוקטנת. שאר התמונות, שמות הקבצים ונתוני הפנים נשארים במחשב.") } else { ("שליחת טקסט ל־Google", "כדי לבצע את ההוראה יישלחו ל־Google Gemini ההוראה שכתבתם, שמות האנשים והמשפחות שהגדרתם, תאריכים ומספרי תמונות. לא תישלח אף תמונה.") }; self.modal = Modal::Consent { title: t.into(), body: b.into(), act, remember: false, image }
     }
     pub fn test_key(&mut self) { if self.st.key.trim().is_empty() || self.key_busy { return; } self.key_busy = true; self.st.key = self.st.key.trim().into(); let (k, tx) = (self.st.key.clone(), self.tx.clone()); std::thread::spawn(move || tx.send(Msg::Models(models(&k)))); }
     pub fn model(&self) -> String { if self.st.model.is_empty() { "gemini-flash-latest".into() } else { self.st.model.clone() } }

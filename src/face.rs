@@ -69,12 +69,6 @@ impl Models {
         out
     }
 }
-pub fn sim(a: &[i8], b: &[i8]) -> f32 {
-    if a.len() != b.len() || a.is_empty() { return 0.0; }
-    let (mut s, mut x, mut y) = (0i32, 0i32, 0i32);
-    for (p, q) in a.iter().zip(b) { let (p, q) = (*p as i32, *q as i32); s += p * q; x += p * p; y += q * q }
-    s as f32 / ((x as f32) * (y as f32)).sqrt().max(1.0)
-}
 fn iou(a: &[f32; 4], b: &[f32; 4]) -> f32 {
     let w = (a[0] + a[2]).min(b[0] + b[2]) - a[0].max(b[0]); let h = (a[1] + a[3]).min(b[1] + b[3]) - a[1].max(b[1]);
     if w <= 0.0 || h <= 0.0 { return 0.0; } let i = w * h; i / (a[2] * a[3] + b[2] * b[3] - i)

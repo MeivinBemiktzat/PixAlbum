@@ -8,7 +8,7 @@ pub struct Slot { pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub rot: f32, 
 #[derive(Clone, Debug)]
 pub enum Body { Tree(Node), Free(Vec<Slot>) }
 #[derive(Clone, Debug)]
-pub struct Layout { pub n: usize, pub body: Body, pub bleed: bool }
+pub struct Layout { pub body: Body, pub bleed: bool }
 pub const MAXN: usize = 12;
 
 fn comps(n: usize, maxk: usize) -> Vec<Vec<usize>> {
@@ -111,11 +111,11 @@ pub fn layouts(n: usize) -> &'static [Layout] {
             let d = if n <= 4 { 3 } else { 2 }; let mut t = trees(n, true, d); t.extend(trees(n, false, d));
             // keep trees whose cells are well proportioned on a square page
             let a = vec![1.35; n]; t.retain(|t| { let mut v = vec![]; place(t, &a, &mut 0, [0., 0., 1., 1.], 0.0, &mut v); v.iter().all(|s| (0.42..2.7).contains(&(s.w / s.h)) && s.w * s.h * n as f32 > 0.28) });
-            let cap = 64; let st = (t.len() as f32 / cap as f32).max(1.0); let mut k = 0.0; while (k as usize) < t.len() { o.push(Layout { n, body: Body::Tree(t[k as usize].clone()), bleed: false }); k += st }
+            let cap = 64; let st = (t.len() as f32 / cap as f32).max(1.0); let mut k = 0.0; while (k as usize) < t.len() { o.push(Layout { body: Body::Tree(t[k as usize].clone()), bleed: false }); k += st }
             // edge-to-edge versions of the first few
             let m = o.len(); for i in 0..m.min(12) { let mut l = o[i * m / m.min(12)].clone(); l.bleed = true; o.push(l) }
         }
-        for (f, bleed) in free(n) { o.push(Layout { n, body: Body::Free(f), bleed }) }
+        for (f, bleed) in free(n) { o.push(Layout { body: Body::Free(f), bleed }) }
         o
     }).collect());
     &v[n.min(MAXN)]
