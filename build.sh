@@ -9,6 +9,6 @@ else RUSTC_BOOTSTRAP=1 RUSTFLAGS="-Zunstable-options -Cpanic=immediate-abort -Zl
 cp "${D:-target}/$T/release/PixAlbum.exe" app/PixAlbum.part && mv app/PixAlbum.part app/PixAlbum.exe
 ls -l app/PixAlbum.exe
 if [ "$1" = setup ]; then
-  V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); mkdir -p dist
+  V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); mkdir -p dist; ./tools/get_engine.sh
   makensis -V2 -INPUTCHARSET UTF8 -DVERSION="$V" installer/pixalbum.nsi; ls -l dist
 fi

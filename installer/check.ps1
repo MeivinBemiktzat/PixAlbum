@@ -27,6 +27,13 @@ Shot 'home'
 $p = Start-Process $setup '/S' -PassThru -Wait; if ($p.ExitCode) { throw "reinstall exit code $($p.ExitCode)" }
 if (!$app.WaitForExit(5000)) { throw 'program did not close for the update' }
 
+# the local AI engine with a small real model, in a folder with a Hebrew name
+$md = "$PWD\" + [char]0x05DE + [char]0x05D5 + [char]0x05D3 + [char]0x05DC; New-Item -ItemType Directory -Force $md | Out-Null
+Invoke-WebRequest 'https://huggingface.co/ggml-org/SmolVLM-256M-Instruct-GGUF/resolve/main/SmolVLM-256M-Instruct-Q8_0.gguf' -OutFile "$md\m.gguf"
+$p = Start-Process $exe @('--ask', "`"$md\m.gguf`"", '"What is the capital of France?"') -PassThru -RedirectStandardOutput check\ask.txt; if (!$p.WaitForExit(120000)) { $p.Kill(); Copy-Item "$env:APPDATA\PixAlbum\local-ai.log" check; throw 'local AI timed out' }
+Get-Content check\ask.txt; Copy-Item "$env:APPDATA\PixAlbum\local-ai.log" check; if (!(Select-String -Quiet '^OK' check\ask.txt)) { throw 'local AI failed' }
+Start-Sleep 1; if (Get-Process llama-server -ErrorAction SilentlyContinue) { throw 'local AI engine left running' }
+
 $pdf = "$PWD\check\album.pdf"
 $p = Start-Process $exe @('--auto', "`"$PWD\pics`"", "`"$pdf`"") -PassThru -RedirectStandardOutput check\auto.txt; if (!$p.WaitForExit(240000)) { $p.Kill(); throw 'album timed out' }
 Get-Content check\auto.txt; if (!(Test-Path $pdf) -or (Get-Item $pdf).Length -lt 100KB) { throw 'album was not created' }; "pdf bytes: $((Get-Item $pdf).Length)"

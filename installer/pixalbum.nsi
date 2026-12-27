@@ -30,10 +30,12 @@ VIAddVersionKey /LANG=1037 "LegalCopyright" "PixAlbum"
 !define MUI_UNWELCOMEFINISHPAGE_BITMAP "welcome.bmp"
 !define MUI_HEADERIMAGE
 !define MUI_HEADERIMAGE_BITMAP "header.bmp"
+!define MUI_HEADERIMAGE_BITMAP_RTL "header.bmp"
 !define MUI_HEADERIMAGE_UNBITMAP "header.bmp"
+!define MUI_HEADERIMAGE_UNBITMAP_RTL "header.bmp"
 !define MUI_ABORTWARNING
 !define MUI_WELCOMEPAGE_TITLE "ברוכים הבאים לפיקסאלבום"
-!define MUI_WELCOMEPAGE_TEXT "סטודיו חכם למיון תמונות וליצירת אלבומים משפחתיים.$\r$\n$\r$\nההתקנה כוללת את כל מה שצריך: סגנונות, מדבקות, גופנים וזיהוי פנים. היא נמשכת פחות מדקה ואינה דורשת הרשאות מנהל.$\r$\n$\r$\nלחצו על הבא כדי להמשיך."
+!define MUI_WELCOMEPAGE_TEXT "סטודיו חכם למיון תמונות וליצירת אלבומים משפחתיים.$\r$\n$\r$\nההתקנה כוללת את כל מה שצריך: סגנונות, מדבקות, גופנים, זיהוי פנים ומנוע AI מקומי. היא נמשכת פחות מדקה ואינה דורשת הרשאות מנהל.$\r$\n$\r$\nלחצו על הבא כדי להמשיך."
 !define MUI_FINISHPAGE_TITLE "פיקסאלבום מוכנה"
 !define MUI_FINISHPAGE_TEXT "ההתקנה הסתיימה. אפשר לפתוח את התוכנה, לבחור תיקיית תמונות ולהתחיל ליצור אלבום."
 !define MUI_FINISHPAGE_RUN "$INSTDIR\PixAlbum.exe"
@@ -85,6 +87,8 @@ Section "פיקסאלבום" MAIN
   ; bundled assets are replaced as a whole; the user's own stickers live in AppData
   RMDir /r "$INSTDIR\assets\stickers"
   File /r /x "*.part" "..\app\assets"
+  RMDir /r "$INSTDIR\llm"
+  File /r "..\app\llm"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\פיקסאלבום.lnk" "$INSTDIR\PixAlbum.exe"
   WriteRegStr HKCU "${KEY}" "DisplayName" "פיקסאלבום (PixAlbum)"
@@ -105,7 +109,7 @@ Section "קיצור דרך בשולחן העבודה" DESK
   CreateShortcut "$DESKTOP\פיקסאלבום.lnk" "$INSTDIR\PixAlbum.exe"
 SectionEnd
 
-LangString D1 ${LANG_HEBREW} "התוכנה, המדבקות, הגופנים ומודלי זיהוי הפנים."
+LangString D1 ${LANG_HEBREW} "התוכנה, המדבקות, הגופנים, מודלי זיהוי הפנים ומנוע ה-AI המקומי."
 LangString D2 ${LANG_HEBREW} "סמל לפתיחה מהירה בשולחן העבודה."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${MAIN} $(D1)
@@ -117,6 +121,7 @@ Section "Uninstall"
   Call un.CloseApp
   Delete "$INSTDIR\PixAlbum.exe"
   RMDir /r "$INSTDIR\assets"
+  RMDir /r "$INSTDIR\llm"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\פיקסאלבום.lnk"

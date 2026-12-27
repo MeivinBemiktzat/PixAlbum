@@ -80,14 +80,18 @@ pub fn export(p: &Project, o: &ExportOpt, pr: &Prog, decor: DecorSrc) -> std::re
 }
 
 // ---------------------------------------------------------------- network and secrets
-/// HTTPS request to the Gemini API host. Returns (status, body).
-pub fn http(method: &str, path: &str, key: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { unsafe {
+/// Where a request goes: Google (key), or the model server on this computer (port, key).
+pub enum Host<'a> { Google(&'a str), Local(u16, &'a str) }
+fn http(method: &str, path: &str, key: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { request(&Host::Google(key), method, path, body) }
+/// Sends one HTTP request. Returns (status, body).
+pub fn request(host: &Host, method: &str, path: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { unsafe {
+    let (name, port, local, hd) = match host { Host::Google(k) => (w!("generativelanguage.googleapis.com"), INTERNET_DEFAULT_HTTPS_PORT, false, format!("x-goog-api-key: {}", k.chars().filter(|c| c.is_ascii_graphic()).collect::<String>())), Host::Local(p, k) => (w!("127.0.0.1"), *p, true, format!("Authorization: Bearer {k}")) };
     struct H(*mut core::ffi::c_void); impl Drop for H { fn drop(&mut self) { if !self.0.is_null() { unsafe { let _ = WinHttpCloseHandle(self.0); } } } }
     let net = |e: u32| -> String { match e { 12002 => "פג הזמן בהמתנה לתשובה מ־Google".into(), 12007 | 12029 => "אין חיבור לשרתי Google. בדקו את האינטרנט, חומת האש או הסינון".into(), 12175 | 12157 => "החיבור המאובטח נכשל. ייתכן שסינון האינטרנט חוסם את השירות".into(), _ => format!("שגיאת תקשורת ({e})") } };
-    let s = H(WinHttpOpen(w!("PixAlbum"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)); if s.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); } let _ = WinHttpSetTimeouts(s.0, 10000, 15000, 30000, 120000);
-    let c = H(WinHttpConnect(s.0, w!("generativelanguage.googleapis.com"), INTERNET_DEFAULT_HTTPS_PORT, 0)); if c.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
-    let r = H(WinHttpOpenRequest(c.0, &HSTRING::from(method), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE)); if r.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
-    let k: String = key.chars().filter(|c| c.is_ascii_graphic()).collect(); let hd: Vec<u16> = format!("Content-Type: application/json\r\nx-goog-api-key: {k}\r\n").encode_utf16().collect(); let b = body.unwrap_or("").as_bytes();
+    let s = H(WinHttpOpen(w!("PixAlbum"), if local { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, PCWSTR::null(), PCWSTR::null(), 0)); if s.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); } let _ = WinHttpSetTimeouts(s.0, 10000, 15000, 30000, if local { 3_600_000 } else { 120000 });
+    let c = H(WinHttpConnect(s.0, name, port, 0)); if c.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
+    let r = H(WinHttpOpenRequest(c.0, &HSTRING::from(method), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), if local { WINHTTP_OPEN_REQUEST_FLAGS(0) } else { WINHTTP_FLAG_SECURE })); if r.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
+    let hd: Vec<u16> = format!("Content-Type: application/json\r\n{hd}\r\n").encode_utf16().collect(); let b = body.unwrap_or("").as_bytes();
     WinHttpSendRequest(r.0, Some(&hd), if b.is_empty() { None } else { Some(b.as_ptr() as _) }, b.len() as u32, b.len() as u32, 0).map_err(|e| net(e.code().0 as u32 & 0xffff))?; WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|e| net(e.code().0 as u32 & 0xffff))?;
     let mut st = 0u32; let mut n = 4u32; WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut st as *mut _ as _), &mut n, std::ptr::null_mut()).map_err(|e| net(e.code().0 as u32 & 0xffff))?;
     let mut o = vec![]; loop { let mut buf = [0u8; 16384]; let mut got = 0; WinHttpReadData(r.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut got).map_err(|e| net(e.code().0 as u32 & 0xffff))?; if got == 0 || o.len() > 30_000_000 { break; } o.extend_from_slice(&buf[..got as usize]) } Ok((st, String::from_utf8_lossy(&o).into_owned()))
@@ -127,15 +131,18 @@ pub fn models(key: &str) -> std::result::Result<Vec<GModel>, String> {
     if v.is_empty() { return Err("המפתח תקין, אך לא נמצאו עבורו מודלים מתאימים".into()); }
     let rank = |n: &str| { let ver: f32 = n.split('-').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.); let fam = if n == "gemini-flash-latest" { 3 } else if n.contains("lite") { 1 } else if n.contains("flash") { 2 } else { 0 }; let pre = n.contains("preview") || n.contains("exp"); (std::cmp::Reverse(fam), pre, std::cmp::Reverse((ver * 100.) as i32), n.to_string()) }; v.sort_by_key(|n| rank(&n.id)); Ok(v)
 }
+/// The AI the user chose: Gemini, or a model that runs on this computer.
+pub enum Ai { Gemini { key: String, model: String }, Local { m: crate::local::LModel, gpu: bool } }
+impl Ai { pub fn ask(&self, system: &str, user: &str, schema: Option<J>, img: Option<&[u8]>) -> std::result::Result<String, String> { match self { Ai::Gemini { key, model } => generate(key, model, system, user, schema, img), Ai::Local { m, gpu } => { let max = if schema.is_some() { 4096 } else { 400 }; crate::local::generate(m, *gpu, system, user, schema, img, max).map(|r| r.0) } } } }
 /// One generation call returning the model's text. `img` is attached only when the user approved it.
-pub fn generate(key: &str, model: &str, system: &str, user: &str, schema: Option<J>, img: Option<&[u8]>) -> std::result::Result<String, String> {
+fn generate(key: &str, model: &str, system: &str, user: &str, schema: Option<J>, img: Option<&[u8]>) -> std::result::Result<String, String> {
     use crate::{arr, obj}; let mut parts = vec![obj! {"text"=>user}]; if let Some(d) = img { parts.push(obj! {"inlineData"=>obj!{"mimeType"=>"image/jpeg","data"=>b64(d)}}) }
     let mut cfg = vec![("temperature".to_string(), J::Num(0.4))]; if let Some(s) = schema { cfg.push(("responseMimeType".into(), J::from("application/json"))); cfg.push(("responseSchema".into(), s)) }
     let body = obj! {"systemInstruction"=>obj!{"parts"=>arr![obj!{"text"=>system}]},"contents"=>arr![obj!{"role"=>"user","parts"=>parts}],"generationConfig"=>J::Obj(cfg)}.dump();
     let m: String = model.chars().filter(|c| c.is_ascii_alphanumeric() || "-._".contains(*c)).collect(); let (st, b) = http("POST", &format!("/v1beta/models/{m}:generateContent"), key, Some(&body))?; if st != 200 { return Err(api_err(st, &b)); }
     let j = J::parse(&b).ok_or("תשובה לא מובנת מ־Google")?; let c = j.get("candidates").at(0); let t: String = c.get("content").get("parts").arr().iter().filter(|p| !p.get("thought").b(false)).map(|p| p.get("text").s()).collect(); if t.trim().is_empty() { Err("המודל לא החזיר תשובה. נסו לנסח את ההוראה אחרת".into()) } else { Ok(t) }
 }
-fn b64(d: &[u8]) -> String { let t = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; let mut o = String::with_capacity(d.len() * 4 / 3 + 4); for c in d.chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { t[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }) } } o }
+pub fn b64(d: &[u8]) -> String { let t = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; let mut o = String::with_capacity(d.len() * 4 / 3 + 4); for c in d.chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { t[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }) } } o }
 /// Secrets are protected with the Windows account of the current user (DPAPI).
 pub fn protect(s: &str, back: bool) -> Option<String> { unsafe {
     let inp: Vec<u8> = if back { s.as_bytes().chunks_exact(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap_or("0"), 16).unwrap_or(0)).collect() } else { s.as_bytes().to_vec() }; if inp.is_empty() { return None; }
