@@ -1,4 +1,6 @@
 //! Tiny CPU inference engine for the bundled face models (.pxm).
+pub mod img;
+pub mod texture;
 use std::io::{self, Read};
 #[derive(Clone, Default)]
 pub struct T { pub c: usize, pub h: usize, pub w: usize, pub d: Vec<f32> }

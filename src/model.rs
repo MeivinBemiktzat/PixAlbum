@@ -46,8 +46,7 @@ pub const ROLES: [&str; 5] = ["לא הוגדר", "ילד", "הורה", "סב", "
 #[derive(Clone, Default)]
 pub struct Person { pub id: u32, pub name: String, pub family: String, pub role: u8, pub hidden: bool, pub cover: (usize, usize) }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct Bg { pub kind: u8, pub c: [u32; 3], pub seed: u32, pub photo: i32 }
+pub use pxnn::texture::Bg;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
     Photo { ph: i32, shape: u8, frame: u8, fcol: u32, zoom: f32, px: f32, py: f32, filter: u8, flip: bool },

@@ -100,7 +100,7 @@ fn free(n: usize) -> Vec<(Vec<Slot>, bool)> {
     }
     o
 }
-pub fn hash(mut x: u32) -> f32 { x = x.wrapping_mul(0x9E3779B1) ^ 0x5bd1e995; x ^= x >> 15; x = x.wrapping_mul(0x85EBCA6B); x ^= x >> 13; x = x.wrapping_mul(0xC2B2AE35); x ^= x >> 16; (x & 0xffffff) as f32 / 16777216.0 }
+pub use pxnn::texture::hash;
 
 /// All layouts for a number of photos (1..=12).
 pub fn layouts(n: usize) -> &'static [Layout] {

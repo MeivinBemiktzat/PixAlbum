@@ -6,7 +6,7 @@ use crate::json::J;
 use crate::model::*;
 use crate::themes::*;
 use crate::ui::*;
-use crate::{arr, face, load, obj, plan};
+use crate::{face, load, obj, plan};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::*;
@@ -149,7 +149,7 @@ impl App {
     pub fn needs_tick(&self) -> bool { self.dirty || self.ui.focus != 0 || self.ana.is_some() || self.ex.run.is_some() }
     fn sidebar(&mut self, q: R) {
         let ui = &mut self.ui; ui.g.shadow(q, 24., 0., 0.22); ui.g.grad(q, 0., ui.p.side1, ui.p.side0, false); let gold = 0xffe3bd74; ui.g.icon("images", q.right() - 60., 26., 38., gold, 1); ui.g.text("פיקסאלבום", r(q.x + 14., 22., q.w - 80., 28.), 2, 21., false, Al::Right, false, 0xffffffff); ui.g.text("סטודיו לאלבומים", r(q.x + 14., 47., q.w - 80., 18.), 0, 12., false, Al::Right, false, 0xffb7b3d6);
-        let items: [(Scr, &str, &str, bool); 7] = [(Scr::Home, "house", "הפרויקטים שלי", true), (Scr::Photos, "image-square", "מיון תמונות", self.open), (Scr::People, "users-three", "אנשים", self.open), (Scr::Create, "magic-wand", "יצירת אלבום", self.open), (Scr::Editor, "book-open", "עורך האלבום", self.open && self.pr.album.is_some()), (Scr::Export, "export", "ייצוא והדפסה", self.open && self.pr.album.is_some()), (Scr::Settings, "gear-six", "הגדרות", true)];
+        let items: [(Scr, &str, &str, bool); 7] = [(Scr::Home, "house", "הפרויקטים שלי", true), (Scr::Photos, "images-square", "מיון תמונות", self.open), (Scr::People, "users-three", "אנשים", self.open), (Scr::Create, "magic-wand", "יצירת אלבום", self.open), (Scr::Editor, "book-open", "עורך האלבום", self.open && self.pr.album.is_some()), (Scr::Export, "export", "ייצוא והדפסה", self.open && self.pr.album.is_some()), (Scr::Settings, "gear-six", "הגדרות", true)];
         let cur = items.iter().position(|i| i.0 == self.scr).unwrap_or(0) as f32; let yy = |k: f32| 96. + k * 50.; let a = ui.anim(id("side", 99), cur, 16.); let y = if a > 5. { yy(5.) + (a - 5.) * (q.h - 66. - yy(5.)) } else { yy(a) }; ui.g.rr(r(q.x + 10., y, q.w - 20., 44.), 12., 0x2cffffff); ui.g.rr(r(q.right() - 5., y + 10., 5., 24.), 2.5, gold); let mut go = None;
         for (k, (s, ic, t, en)) in items.into_iter().enumerate() { let y = if k == 6 { q.h - 66. } else { yy(k as f32) }; let b = r(q.x + 10., y, q.w - 20., 44.); let (h, _, c) = if en { ui.press(id("side", k), b) } else { (false, false, false) }; let on = s == self.scr; let a = ui.anim(id("side", k), (h && !on) as u8 as f32, 14.); if a > 0. { ui.g.rr(b, 12., alpha(0xffffffff, a * 0.08)) } let c1 = if on { 0xffffffff } else if en { 0xffcfcbe8 } else { 0xff6b6790 }; let icn: &'static str = ic; ui.g.icon(icn, b.right() - 40., b.cy() - 11., 22., if on { gold } else { c1 }, on as u8); ui.g.text(t, r(b.x + 6., b.y, b.w - 54., b.h), 0, 14.5, on, Al::Right, false, c1); if !en { ui.tipf(b, if self.open { "קודם צרו אלבום" } else { "קודם פתחו פרויקט" }) } if c { go = Some(s) } }
         if let Some(a) = &self.ana { let (d, t) = (a.done.load(Relaxed), a.total.load(Relaxed)); let b = r(q.x + 14., q.h - 158., q.w - 28., 76.); ui.g.rr(b, 12., 0x22ffffff); ui.spinner(b.right() - 20., b.y + 20., 8., gold); ui.g.text("מנתח תמונות", r(b.x + 10., b.y + 9., b.w - 46., 22.), 0, 13., true, Al::Right, false, 0xffffffff); let el = (ui.t - self.ana_t) as f32; let left = if d > 5 { let s = el / d as f32 * (t - d) as f32; if s > 90. { format!("נותרו כ־{} דקות", (s / 60.).ceil()) } else { "עוד רגע מסיימים".into() } } else { String::new() }; ui.g.text(&format!("{d} מתוך {t}  {left}"), r(b.x + 8., b.y + 31., b.w - 18., 18.), 0, 11.5, false, Al::Right, false, 0xffc9c4e6); let w = b.w - 20.; ui.g.rr(r(b.x + 10., b.y + 57., w, 6.), 3., 0x30ffffff); let k = w * d as f32 / t.max(1) as f32; ui.g.rr(r(b.x + 10. + w - k, b.y + 57., k, 6.), 3., gold) }
@@ -196,6 +196,5 @@ impl App {
         if !close && matches!(self.modal, Modal::None) { self.modal = m } else if close { self.ui.focus = 0 }
     }
     pub fn shutdown(&mut self) { self.stop_analysis(); self.save(); self.save_settings() }
-    pub fn _unused(&self) -> J { arr![0i64] }
 }
 fn strip(s: &str) -> &str { let s = s.trim(); let s = s.strip_prefix("```json").or(s.strip_prefix("```")).unwrap_or(s); s.strip_suffix("```").unwrap_or(s).trim() }

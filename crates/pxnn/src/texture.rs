@@ -1,6 +1,7 @@
 //! Procedural page backgrounds, resolution independent (coordinates in millimetres).
-use crate::layout::hash;
-use crate::model::Bg;
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bg { pub kind: u8, pub c: [u32; 3], pub seed: u32, pub photo: i32 }
+pub fn hash(mut x: u32) -> f32 { x = x.wrapping_mul(0x9E3779B1) ^ 0x5bd1e995; x ^= x >> 15; x = x.wrapping_mul(0x85EBCA6B); x ^= x >> 13; x = x.wrapping_mul(0xC2B2AE35); x ^= x >> 16; (x & 0xffffff) as f32 / 16777216.0 }
 type C = [f32; 3];
 fn rgb(c: u32) -> C { [((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32] }
 fn mix(a: C, b: C, t: f32) -> C { let t = t.clamp(0.0, 1.0); [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t] }

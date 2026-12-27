@@ -17,8 +17,8 @@ star heart eye eye-closed eye-slash smiley smiley-sad smiley-meh drop-half funne
 sticker flower stack arrow-line-up arrow-line-down flip-horizontal arrows-out arrows-in crop swap shuffle lock-simple lock-simple-open file-pdf file-image printer
 paint-brush-broad paint-bucket sliders-horizontal globe-simple shield-check cloud-slash cpu lightning play calendar-blank clock dots-three list arrows-merge
 hand-pointing thumbs-up thumbs-down camera frame-corners rectangle circle arrows-clockwise link-simple question chat-circle-dots sun moon download-simple upload-simple rows columns selection-all
-arrow-counter-clockwise map-pin crown tree cake notebook""".split()
-with open('res/icons.txt','w') as f:
+arrow-counter-clockwise map-pin crown tree cake notebook minus""".split()
+with open('app/assets/icons.txt','w') as f:
     for n in UI:
         r,_=paths('regular',n); a,b=paths('duotone',n); fl,_=paths('fill',n)
         # duotone foreground equals the regular outline for almost every icon
@@ -47,4 +47,4 @@ with open('app/assets/decor.txt','w') as f:
         for x in l.split():
             if not os.path.exists(f'{A}/fill/{x}-fill.svg'): continue
             a,b=paths('duotone',x); fl,_=paths('fill',x); f.write('|'.join([c,x,a,b,fl])+'\n'); n+=1
-print(n,os.path.getsize('res/icons.txt'),os.path.getsize('app/assets/decor.txt'))
+print(n,os.path.getsize('app/assets/icons.txt'),os.path.getsize('app/assets/decor.txt'))

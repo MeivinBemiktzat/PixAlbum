@@ -125,5 +125,5 @@ pub fn auto(a: &[String]) -> std::result::Result<String, String> {
     let mut r = res.into_inner().unwrap(); r.sort_by_key(|x| x.0); let mut p = Project { name: dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), photos: r.into_iter().map(|x| x.1).collect(), strict: 0.3, ..Default::default() }; p.regroup(); p.cluster_people(); p.autoselect();
     let prompt = a.get(2).cloned().unwrap_or_default(); let spec = crate::plan::local(&p, &prompt).unwrap_or_else(|| album::auto_spec(&p, 0)); let th = a.get(3).and_then(|x| x.parse().ok()).unwrap_or(0); let (al, notes) = album::build(&p, &spec, 300., 300., th, 3, 2); let n = al.pages.len(); p.album = Some(al);
     let dpi = a.get(4).and_then(|x| x.parse().ok()).unwrap_or(300.); let (_, d) = load_decor(); export(&p, &ExportOpt { dpi, bleed: 3., marks: true, spreads: false, fmt: 0, from: 0, to: n, out, quality: 0.95 }, &Prog::new(0), d)?;
-    Ok(format!("{} photos, {} people, {n} pages, notes: {notes:?}", p.photos.len(), p.people.len()))
+    Ok(format!("{} photos, {} people, {n} pages, notes: {}", p.photos.len(), p.people.len(), notes.join("; ")))
 }

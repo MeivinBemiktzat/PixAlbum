@@ -53,10 +53,11 @@ pub fn d2d() -> Result<ID2D1Factory> { unsafe { D2D1CreateFactory(D2D1_FACTORY_T
 
 pub struct Images<'a> { pub photo: &'a mut dyn FnMut(&mut Gfx, i32, f32, u8) -> Option<ID2D1Bitmap>, pub sticker: &'a mut dyn FnMut(&mut Gfx, &str, f32) -> Option<ID2D1Bitmap>, pub bg: &'a mut dyn FnMut(&mut Gfx, &Bg, f32, f32, f32) -> Option<ID2D1Bitmap> }
 type Glyph = (Option<ID2D1PathGeometry>, Option<ID2D1PathGeometry>, Option<ID2D1PathGeometry>);
-pub struct Gfx { pub f: ID2D1Factory, pub dw: IDWriteFactory, fonts: Option<IDWriteFontCollection>, _loader: Option<IDWriteFontCollectionLoader>, pub rt: ID2D1RenderTarget, br: ID2D1SolidColorBrush, shadow: Option<ID2D1Bitmap>, fmts: HashMap<(u8, u32, bool, u8, bool), IDWriteTextFormat>, icons: HashMap<&'static str, Glyph>, decor: HashMap<String, Glyph>, pub m: Matrix3x2, decor_src: std::sync::Arc<HashMap<String, [String; 3]>> }
+pub struct Gfx { pub f: ID2D1Factory, pub dw: IDWriteFactory, fonts: Option<IDWriteFontCollection>, _loader: Option<IDWriteFontCollectionLoader>, pub rt: ID2D1RenderTarget, br: ID2D1SolidColorBrush, shadow: Option<ID2D1Bitmap>, fmts: HashMap<(u8, u32, bool, u8, bool), IDWriteTextFormat>, icons: HashMap<&'static str, Glyph>, decor: HashMap<String, Glyph>, pub m: Matrix3x2, decor_src: std::sync::Arc<HashMap<String, [String; 3]>>, icon_src: String }
 #[derive(Clone, Copy, PartialEq)]
 pub enum Al { Right, Center, Left }
 
+fn bez(s: &ID2D1GeometrySink, a: D2D_POINT_2F, b: D2D_POINT_2F, c: D2D_POINT_2F) { unsafe { s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: a, point2: b, point3: c }) } }
 impl Gfx {
     pub fn new(f: ID2D1Factory, rt: ID2D1RenderTarget, assets: &Path, decor_src: std::sync::Arc<HashMap<String, [String; 3]>>) -> Result<Gfx> { unsafe {
         let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
@@ -64,7 +65,7 @@ impl Gfx {
         let ld: IDWriteFontCollectionLoader = FontLoader(files).into();
         let fonts = dw.RegisterFontCollectionLoader(&ld).and_then(|_| { let k = 1u32; dw.CreateCustomFontCollection(&ld, &k as *const _ as *const _, 4) }).ok();
         let br = rt.CreateSolidColorBrush(&cf(!0), None)?; rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        let mut g = Gfx { f, dw, fonts, _loader: Some(ld), rt, br, shadow: None, fmts: HashMap::new(), icons: HashMap::new(), decor: HashMap::new(), m: ID, decor_src };
+        let mut g = Gfx { f, dw, fonts, _loader: Some(ld), rt, br, shadow: None, fmts: HashMap::new(), icons: HashMap::new(), decor: HashMap::new(), m: ID, decor_src, icon_src: std::fs::read_to_string(assets.join("icons.txt")).unwrap_or_default() };
         g.make_shadow(); Ok(g)
     } }
     /// Switches to a new target after the old one was lost.
@@ -103,7 +104,7 @@ impl Gfx {
     // ---- paths and icons
     pub fn path(&self, f: impl FnOnce(&ID2D1GeometrySink)) -> Option<ID2D1PathGeometry> { unsafe { let g = self.f.CreatePathGeometry().ok()?; let s = g.Open().ok()?; f(&s); s.Close().ok()?; Some(g) } }
     fn svg(&self, d: &str) -> Option<ID2D1PathGeometry> { if d.is_empty() { return None; } let c = crate::svg::parse(d); self.path(|s| unsafe { s.SetFillMode(D2D1_FILL_MODE_WINDING); let mut open = false; for q in c { match q { crate::svg::Cmd::M(p) => { if open { s.EndFigure(D2D1_FIGURE_END_CLOSED) } s.BeginFigure(pt(p[0], p[1]), D2D1_FIGURE_BEGIN_FILLED); open = true } crate::svg::Cmd::L(p) => s.AddLine(pt(p[0], p[1])), crate::svg::Cmd::C(a, b, c) => s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: pt(a[0], a[1]), point2: pt(b[0], b[1]), point3: pt(c[0], c[1]) }), crate::svg::Cmd::Z => { if open { s.EndFigure(D2D1_FIGURE_END_CLOSED) } open = false } } } if open { s.EndFigure(D2D1_FIGURE_END_CLOSED) } }) }
-    fn load_icon(&mut self, n: &'static str) { if self.icons.contains_key(n) { return; } let l = include_str!("../res/icons.txt").lines().find(|l| l.split('|').next() == Some(n)); let g = match l { Some(l) => { let p: Vec<&str> = l.split('|').collect(); (self.svg(p[1]), self.svg(p[2]), self.svg(p[3])) } None => (None, None, None) }; self.icons.insert(n, g); }
+    fn load_icon(&mut self, n: &'static str) { if self.icons.contains_key(n) { return; } let l = self.icon_src.lines().find(|l| l.split('|').next() == Some(n)); let g = match l { Some(l) => { let p: Vec<&str> = l.split('|').collect(); (self.svg(p[1]), self.svg(p[2]), self.svg(p[3])) } None => (None, None, None) }; self.icons.insert(n, g); }
     /// style: 0 outline, 1 duotone, 2 filled
     pub fn icon(&mut self, n: &'static str, x: f32, y: f32, size: f32, c: u32, style: u8) {
         self.load_icon(n); let k = size / 256.; let m = sct(k, k, x, y); let g = self.icons[n].clone();
@@ -143,13 +144,13 @@ impl Gfx {
         match k {
             1 => self.f.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: q.d2(), radiusX: m * 0.07, radiusY: m * 0.07 }).ok()?.cast().ok(),
             2 => self.f.CreateEllipseGeometry(&D2D1_ELLIPSE { point: pt(q.cx(), q.cy()), radiusX: q.w / 2., radiusY: q.h / 2. }).ok()?.cast().ok(),
-            3 => { let ry = (q.w / 2.).min(q.h * 0.6); self.path(|s| { s.BeginFigure(pt(q.x, q.bottom()), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(q.x, q.y + ry)); s.AddArc(&D2D1_ARC_SEGMENT { point: pt(q.right(), q.y + ry), size: D2D_SIZE_F { width: q.w / 2., height: ry }, rotationAngle: 0., sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSize: D2D1_ARC_SIZE_LARGE }); s.AddLine(pt(q.right(), q.bottom())); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
+            3 => { let ry = (q.w / 2.).min(q.h * 0.6); let (c, rx) = (0.5523, q.w / 2.); self.path(|s| { s.BeginFigure(pt(q.x, q.bottom()), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(q.x, q.y + ry)); bez(s, pt(q.x, q.y + ry * (1. - c)), pt(q.cx() - rx * c, q.y), pt(q.cx(), q.y)); bez(s, pt(q.cx() + rx * c, q.y), pt(q.right(), q.y + ry * (1. - c)), pt(q.right(), q.y + ry)); s.AddLine(pt(q.right(), q.bottom())); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
             4 => poly(&[(0.5, 0.), (0.933, 0.25), (0.933, 0.75), (0.5, 1.), (0.067, 0.75), (0.067, 0.25)]),
             5 => self.path(|s| { let p = |x: f32, y: f32| pt(q.x + x * q.w, q.y + y * q.h); s.BeginFigure(p(0.5, 0.98), D2D1_FIGURE_BEGIN_FILLED); for (a, b, c) in [((0.2, 0.74), (0., 0.55), (0., 0.32)), ((0., 0.12), (0.14, 0.03), (0.27, 0.03)), ((0.37, 0.03), (0.46, 0.09), (0.5, 0.2)), ((0.54, 0.09), (0.63, 0.03), (0.73, 0.03)), ((0.86, 0.03), (1., 0.12), (1., 0.32)), ((1., 0.55), (0.8, 0.74), (0.5, 0.98))] { let (a, b, c): ((f32, f32), (f32, f32), (f32, f32)) = (a, b, c); s.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(a.0, a.1), point2: p(b.0, b.1), point3: p(c.0, c.1) }) } s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok(),
             6 => polar(120, &|a| 0.455 + 0.03 * (a * 2. + 0.6).sin() + 0.015 * (a * 3. + 1.7).sin()),
             7 => { let c = m * 0.16; let (a, b) = (c / q.w, c / q.h); poly(&[(a, 0.), (1. - a, 0.), (1., b), (1., 1. - b), (1. - a, 1.), (a, 1.), (0., 1. - b), (0., b)]) }
-            8 => { let c = m * 0.1; let arc = |s: &ID2D1GeometrySink, x: f32, y: f32| s.AddArc(&D2D1_ARC_SEGMENT { point: pt(x, y), size: D2D_SIZE_F { width: c, height: c }, rotationAngle: 0., sweepDirection: D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE, arcSize: D2D1_ARC_SIZE_SMALL }); let (x, y, x2, y2) = (q.x, q.y, q.right(), q.bottom()); self.path(|s| { s.BeginFigure(pt(x + c, y), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(x2 - c, y)); arc(s, x2, y + c); s.AddLine(pt(x2, y2 - c)); arc(s, x2 - c, y2); s.AddLine(pt(x + c, y2)); arc(s, x, y2 - c); s.AddLine(pt(x, y + c)); arc(s, x + c, y); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
-            9 => { let c = m * 0.45; let (x, y, x2, y2) = (q.x, q.y, q.right(), q.bottom()); let arc = |s: &ID2D1GeometrySink, x: f32, y: f32| s.AddArc(&D2D1_ARC_SEGMENT { point: pt(x, y), size: D2D_SIZE_F { width: c, height: c }, rotationAngle: 0., sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE, arcSize: D2D1_ARC_SIZE_SMALL }); self.path(|s| { s.BeginFigure(pt(x, y), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(x2 - c, y)); arc(s, x2, y + c); s.AddLine(pt(x2, y2)); s.AddLine(pt(x + c, y2)); arc(s, x, y2 - c); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
+            8 => { let c = m * 0.1; let e = c * 0.4477; let (x, y, x2, y2) = (q.x, q.y, q.right(), q.bottom()); let f = c - e; self.path(|s| { s.BeginFigure(pt(x + c, y), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(x2 - c, y)); bez(s, pt(x2 - c, y + f), pt(x2 - f, y + c), pt(x2, y + c)); s.AddLine(pt(x2, y2 - c)); bez(s, pt(x2 - f, y2 - c), pt(x2 - c, y2 - f), pt(x2 - c, y2)); s.AddLine(pt(x + c, y2)); bez(s, pt(x + c, y2 - f), pt(x + f, y2 - c), pt(x, y2 - c)); s.AddLine(pt(x, y + c)); bez(s, pt(x + f, y + c), pt(x + c, y + f), pt(x + c, y)); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
+            9 => { let c = m * 0.45; let e = c * 0.4477; let (x, y, x2, y2) = (q.x, q.y, q.right(), q.bottom()); self.path(|s| { s.BeginFigure(pt(x, y), D2D1_FIGURE_BEGIN_FILLED); s.AddLine(pt(x2 - c, y)); bez(s, pt(x2 - e, y), pt(x2, y + e), pt(x2, y + c)); s.AddLine(pt(x2, y2)); s.AddLine(pt(x + c, y2)); bez(s, pt(x + e, y2), pt(x, y2 - e), pt(x, y2 - c)); s.EndFigure(D2D1_FIGURE_END_CLOSED) })?.cast().ok() }
             10 => polar(240, &|a| 0.468 + 0.03 * (a * 14.).cos().abs()),
             11 => poly(&[(0.5, 0.), (1., 0.5), (0.5, 1.), (0., 0.5)]),
             12 => polar(120, &|a| { let (s, c) = a.sin_cos(); 0.5 / (c.abs().powf(4.) + s.abs().powf(4.)).powf(0.25) }),
@@ -202,4 +203,11 @@ impl Gfx {
             Kind::Rect { col, shape, line } => if let Some(s) = g.shape(*shape, q) { if *line > 0. { g.rt.DrawGeometry(&s, g.b(alpha(*col, op)), *line, None) } else { g.rt.FillGeometry(&s, g.b(alpha(*col, op)), None) } }
         } });
     }
+}
+impl Gfx {
+    /// Fills a shape with a normalised region of a bitmap (used for face portraits).
+    pub fn crop(&self, b: &ID2D1Bitmap, q: R, shape: u8, src: [f32; 4]) { unsafe {
+        let s = b.GetSize(); let k = (q.w / (src[2] * s.width).max(1.)).max(q.h / (src[3] * s.height).max(1.)); let (cx, cy) = ((src[0] + src[2] / 2.) * s.width, (src[1] + src[3] / 2.) * s.height);
+        let Some(g) = self.shape(shape, q) else { return }; if let Ok(br) = self.rt.CreateBitmapBrush(b, Some(&D2D1_BITMAP_BRUSH_PROPERTIES { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR }), None) { br.SetTransform(&sct(k, k, q.cx() - cx * k, q.cy() - cy * k)); self.rt.FillGeometry(&g, &br, None) } } }
+    pub fn fill_shape(&self, k: u8, q: R, c: u32) { if let Some(g) = self.shape(k, q) { unsafe { self.rt.FillGeometry(&g, self.b(c), None) } } }
 }
