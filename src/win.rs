@@ -68,7 +68,7 @@ extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsa
 fn err(s: &str) { unsafe { MessageBoxW(None, &HSTRING::from(s), w!("פיקסאלבום"), MB_OK | MB_ICONERROR | MB_RTLREADING | MB_RIGHT); } }
 pub fn run(args: Vec<String>) { if let Err(e) = go(args) { err(&format!("התוכנה לא הצליחה להיפתח.\n{}", e.message())) } }
 fn go(args: Vec<String>) -> Result<()> { unsafe {
-    let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); let _ = OleInitialize(None); if !assets().join("fonts").is_dir() { err("תיקיית assets חסרה. יש לחלץ את כל התיקייה מקובץ ה‑ZIP ולהפעיל את PixAlbum.exe מתוכה."); return Ok(()); }
+    let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2); let _ = OleInitialize(None); if !assets().join("fonts").is_dir() { err("תיקיית assets חסרה. יש לחלץ את כל התיקייה מקובץ ה־ZIP ולהפעיל את PixAlbum.exe מתוכה."); return Ok(()); }
     let hi = GetModuleHandleW(None)?; let ic = LoadIconW(hi, PCWSTR(1 as _)).unwrap_or_default(); let cls = w!("PixAlbumWindow"); RegisterClassExW(&WNDCLASSEXW { cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32, style: CS_DBLCLKS, lpfnWndProc: Some(proc), hInstance: hi.into(), hIcon: ic, hIconSm: ic, lpszClassName: cls, ..Default::default() });
     let k = GetDpiForSystem().max(96) as f32 / 96.; DPI.set(k * 96.); let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)); let (w, h) = (((1400. * k) as i32).min(sw * 95 / 100), ((880. * k) as i32).min(sh * 92 / 100));
     let hw = CreateWindowExW(WS_EX_ACCEPTFILES, cls, w!("פיקסאלבום"), WS_OVERLAPPEDWINDOW, (sw - w) / 2, (sh - h) / 2 - (10. * k) as i32, w, h, None, None, hi, None)?; let d = GetDpiForWindow(hw); if d > 0 { DPI.set(d as f32) }
@@ -85,11 +85,13 @@ fn go(args: Vec<String>) -> Result<()> { unsafe {
 } }
 
 // ---------------------------------------------------------------- shell helpers
+/// kind: 0 folders, 1 pictures, 2 save as PDF (the title is the suggested name). Must run on its own thread.
 pub fn pick(h: HWND, kind: u8, title: &str) -> Option<Vec<PathBuf>> { unsafe {
+    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); if kind == 2 { return save(h, title).map(|p| vec![p]); }
     let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?; let o = d.GetOptions().ok()?; d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | if kind == 0 { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?; let _ = d.SetTitle(&HSTRING::from(title));
     if kind == 1 { let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("תמונות"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.heic;*.heif;*.tif;*.tiff;*.bmp;*.gif") }]); } d.Show(h).ok()?; let r = d.GetResults().ok()?; let mut v = vec![]; for i in 0..r.GetCount().ok()? { if let Ok(p) = r.GetItemAt(i).and_then(|x| x.GetDisplayName(SIGDN_FILESYSPATH)) { v.push(PathBuf::from(p.to_string().unwrap_or_default())); CoTaskMemFree(Some(p.0 as _)) } } if v.is_empty() { None } else { Some(v) }
 } }
-pub fn save(h: HWND, name: &str) -> Option<PathBuf> { unsafe {
+fn save(h: HWND, name: &str) -> Option<PathBuf> { unsafe {
     let d: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?; let _ = d.SetTitle(w!("שמירת האלבום")); let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("PDF"), pszSpec: w!("*.pdf") }]); let _ = d.SetDefaultExtension(w!("pdf")); let _ = d.SetFileName(&HSTRING::from(name)); d.Show(h).ok()?; let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?; let s = p.to_string().ok()?; CoTaskMemFree(Some(p.0 as _)); Some(s.into())
 } }
 pub fn open(u: &str) { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(u), None, None, SW_SHOWNORMAL); } }
