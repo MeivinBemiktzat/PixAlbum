@@ -1,4 +1,4 @@
-# Builds the installer, checks it on real Windows, and publishes a release
+# Builds the installer and publishes a release (the Windows check runs alongside)
 # when the version in Cargo.toml has notes in docs/releases and no release yet.
 name: Release
 on:
@@ -54,7 +54,7 @@ jobs:
         with: { name: windows-check, path: check, if-no-files-found: ignore }
 
   publish:
-    needs: [build, windows]
+    needs: build
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     permissions:

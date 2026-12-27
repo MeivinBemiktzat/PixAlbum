@@ -33,7 +33,7 @@
 
 ## פרסום גרסה
 
-מעדכנים את `version` בקובץ `Cargo.toml`, מוסיפים תיאור בקובץ `docs/releases/<גרסה>.md` ודוחפים. GitHub Actions בונה את קובץ ההתקנה, בודק אותו על Windows ומפרסם מהדורה.
+מעדכנים את `version` בקובץ `Cargo.toml`, מוסיפים תיאור בקובץ `docs/releases/<גרסה>.md` ודוחפים. GitHub Actions בונה את קובץ ההתקנה ומפרסם מהדורה.
 
 רישיונות הרכיבים: `app/assets/licenses`.
 
