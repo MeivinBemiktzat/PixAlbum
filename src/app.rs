@@ -124,7 +124,7 @@ impl App {
     pub fn start_ai(&mut self) -> Option<Ai> { let ai = if self.st.local { Ai::Local { m: self.local_model()?.clone(), gpu: !self.st.nogpu } } else { Ai::Gemini { key: self.st.key.clone(), model: self.model() } }; self.cr.busy = true; self.cr.ticket += 1; self.ai_t = self.ui.t; Some(ai) }
     pub fn cancel_ai(&mut self) { self.cr.busy = false; self.cr.ticket += 1; if self.st.local { std::thread::spawn(crate::local::stop); } }
     /// Waiting text; a local model may take a while, so it also shows the time.
-    pub fn ai_wait(&self, s: &str) -> String { if !self.st.local { return s.into(); } let t = (self.ui.t - self.ai_t).max(0.) as u32; format!("{} ({}:{:02})", if crate::local::loading() { "טוען את המודל" } else { s }, t / 60, t % 60) }
+    pub fn ai_wait(&self, s: &str) -> String { if !self.st.local { return s.into(); } let t = (self.ui.t - self.ai_t).max(0.) as u32; format!("{} ({}:{:02})", if crate::local::loading() { "טוען מודל" } else { "המודל עובד" }, t / 60, t % 60) }
     /// Asks for consent once before anything is sent to the external service. A local model needs none.
     pub fn ask_ai(&mut self, act: Act, image: bool) {
         if !self.has_ai() { self.ui.toast(self.no_ai(), true); self.go(Scr::Settings); return; } if self.st.local { if self.ltest.is_empty() { self.acts.push(act) } else { self.ui.toast("המודל עדיין בבדיקה. נסו שוב בעוד רגע", true) } return; }
