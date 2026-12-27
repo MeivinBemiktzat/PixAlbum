@@ -1,0 +1,70 @@
+# Builds the installer, checks it on real Windows, and publishes a release
+# when the version in Cargo.toml has notes in docs/releases and no release yet.
+name: Release
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Read version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAIN: ${{ github.ref_name == github.event.repository.default_branch }}
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          P=false
+          if [ "$MAIN" = true ] && [ -f "docs/releases/$V.md" ] && ! gh release view "v$V" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then P=true; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"; echo "publish=$P" >> "$GITHUB_OUTPUT"; echo "version $V publish $P"
+      - name: Install tools
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq gcc-mingw-w64-x86-64 nsis
+          rustup toolchain install 1.100.1 --profile minimal -c rust-src -t x86_64-pc-windows-gnu
+          rustup default 1.100.1
+      - name: Build
+        run: ./build.sh setup
+      - uses: actions/upload-artifact@v4
+        with: { name: setup, path: dist/*.exe, if-no-files-found: error }
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: installer }
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: dist }
+      - name: Install, run and uninstall
+        shell: pwsh
+        run: ./installer/check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: windows-check, path: check, if-no-files-found: ignore }
+
+  publish:
+    needs: [build, windows]
+    if: needs.build.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      V: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: setup, path: dist }
+      - name: Publish release
+        run: gh release create "v$V" "dist/PixAlbum-Setup-$V.exe" --target "$GITHUB_SHA" --title "פיקסאלבום $V" --notes-file "docs/releases/$V.md"

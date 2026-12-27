@@ -84,7 +84,7 @@ pub fn export(p: &Project, o: &ExportOpt, pr: &Prog, decor: DecorSrc) -> std::re
 pub fn http(method: &str, path: &str, key: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { unsafe {
     struct H(*mut core::ffi::c_void); impl Drop for H { fn drop(&mut self) { if !self.0.is_null() { unsafe { let _ = WinHttpCloseHandle(self.0); } } } }
     let net = |e: u32| -> String { match e { 12002 => "פג הזמן בהמתנה לתשובה מ־Google".into(), 12007 | 12029 => "אין חיבור לשרתי Google. בדקו את האינטרנט, חומת האש או הסינון".into(), 12175 | 12157 => "החיבור המאובטח נכשל. ייתכן שסינון האינטרנט חוסם את השירות".into(), _ => format!("שגיאת תקשורת ({e})") } };
-    let s = H(WinHttpOpen(w!("PixAlbum/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)); if s.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); } let _ = WinHttpSetTimeouts(s.0, 10000, 15000, 30000, 120000);
+    let s = H(WinHttpOpen(w!("PixAlbum"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0)); if s.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); } let _ = WinHttpSetTimeouts(s.0, 10000, 15000, 30000, 120000);
     let c = H(WinHttpConnect(s.0, w!("generativelanguage.googleapis.com"), INTERNET_DEFAULT_HTTPS_PORT, 0)); if c.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
     let r = H(WinHttpOpenRequest(c.0, &HSTRING::from(method), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE)); if r.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
     let k: String = key.chars().filter(|c| c.is_ascii_graphic()).collect(); let hd: Vec<u16> = format!("Content-Type: application/json\r\nx-goog-api-key: {k}\r\n").encode_utf16().collect(); let b = body.unwrap_or("").as_bytes();
@@ -94,13 +94,38 @@ pub fn http(method: &str, path: &str, key: &str, body: Option<&str>) -> std::res
 } }
 fn api_err(st: u32, body: &str) -> String { let j = J::parse(body).unwrap_or(J::Null); let e = j.get("error"); let m = e.get("message").s(); let why = e.get("details").arr().iter().map(|d| d.get("reason").s()).find(|s| !s.is_empty()).unwrap_or("");
     match (st, why) { (_, "API_KEY_INVALID") | (401, _) => "המפתח אינו תקין. בדקו שהועתק במלואו. מפתח חדש עשוי להיכנס לתוקף רק אחרי כדקה".into(), (403, _) => "המפתח אינו מורשה להשתמש ב־Gemini. ייתכן שצריך להגדיר לו הגבלה ל־Gemini API בלבד ב־AI Studio".into(), (404, _) => "מודל ה־AI שנבחר אינו זמין. בחרו מודל אחר במסך ההגדרות".into(), (429, _) => "הגעתם למכסת השימוש של Google. נסו שוב מאוחר יותר או בחרו מודל אחר".into(), (500..=599, _) => "השירות של Google עמוס כרגע. נסו שוב בעוד רגע".into(), (400, _) if m.contains("location") => "השירות אינו זמין באזור שלכם".into(), _ => format!("Google החזירה שגיאה {st}: {}", m.chars().take(160).collect::<String>()) } }
+/// A Gemini model as the user sees it. `state`: 0 unknown, 1 available, 2 not available, 3 available but its quota is used up.
+#[derive(Clone, Default)]
+pub struct GModel { pub id: String, pub name: String, pub state: u8, pub note: String, pub t: i64, pub fresh: bool }
+/// Checks with one tiny request (the word OK) whether the key may really use the model.
+pub fn probe(key: &str, model: &str) -> (u8, String) {
+    use crate::{arr, obj}; let body = obj! {"contents"=>arr![obj!{"role"=>"user","parts"=>arr![obj!{"text"=>"OK"}]}],"generationConfig"=>obj!{"maxOutputTokens"=>16}}.dump();
+    match http("POST", &format!("/v1beta/models/{model}:generateContent"), key, Some(&body)) { Ok((st, b)) => verdict(st, &b), Err(e) => (0, e) }
+}
+fn verdict(st: u32, body: &str) -> (u8, String) {
+    let m = J::parse(body).map(|j| j.get("error").get("message").string()).unwrap_or_default(); let low = m.to_lowercase();
+    // A plan without access is reported as a quota whose limit is zero.
+    let zero = m.split("limit: 0").skip(1).any(|x| !x.starts_with(|c: char| c.is_ascii_digit()) && !(x.starts_with('.') && x[1..].starts_with(|c: char| c.is_ascii_digit())));
+    match st {
+        200 => (1, String::new()),
+        429 if zero => (2, "לא כלול בתוכנית הנוכחית של המפתח. ייתכן שנדרש חיוב".into()),
+        429 => (3, "אפשר לנסות שוב מאוחר יותר".into()),
+        404 => (2, "Google אינה מציעה אותו למפתח הזה".into()),
+        400 if low.contains("api key") => (0, "המפתח לא אושר".into()),
+        400 if low.contains("location") => (2, "אינו זמין באזור שלכם".into()),
+        400 if low.contains("billing") => (2, "נדרש חיוב פעיל בחשבון Google".into()),
+        400 => (2, "אינו מתאים לפעולות של התוכנה".into()),
+        401 => (0, "המפתח לא אושר".into()), 403 => (2, "למפתח אין הרשאה למודל הזה".into()),
+        _ => (0, "Google לא החזירה תשובה ברורה".into()),
+    }
+}
 /// Lists the models usable for text generation, best default first.
-pub fn models(key: &str) -> std::result::Result<Vec<String>, String> {
-    let mut v: Vec<String> = vec![]; let mut tok = String::new();
+pub fn models(key: &str) -> std::result::Result<Vec<GModel>, String> {
+    let mut v: Vec<GModel> = vec![]; let mut tok = String::new();
     for _ in 0..5 { let (st, b) = http("GET", &format!("/v1beta/models?pageSize=200{}", if tok.is_empty() { String::new() } else { format!("&pageToken={tok}") }), key, None)?; if st != 200 { return Err(api_err(st, &b)); } let j = J::parse(&b).ok_or("תשובה לא מובנת מ־Google")?;
-        for m in j.get("models").arr() { let n = m.get("name").s().trim_start_matches("models/"); if n.starts_with("gemini") && m.get("supportedGenerationMethods").arr().iter().any(|x| x.s() == "generateContent") && !["image", "tts", "audio", "live", "embedding", "robotics", "computer", "vision"].iter().any(|x| n.contains(x)) { v.push(n.to_string()) } } tok = j.get("nextPageToken").string(); if tok.is_empty() { break; } }
+        for m in j.get("models").arr() { let n = m.get("name").s().trim_start_matches("models/"); if n.starts_with("gemini") && m.get("supportedGenerationMethods").arr().iter().any(|x| x.s() == "generateContent") && !["image", "tts", "audio", "live", "embedding", "robotics", "computer", "vision"].iter().any(|x| n.contains(x)) { let d = m.get("displayName").s(); if !v.iter().any(|x| x.id == n) { v.push(GModel { id: n.into(), name: if d.is_empty() { n } else { d }.into(), ..Default::default() }) } } } tok = j.get("nextPageToken").string(); if tok.is_empty() { break; } }
     if v.is_empty() { return Err("המפתח תקין, אך לא נמצאו עבורו מודלים מתאימים".into()); }
-    let rank = |n: &str| { let ver: f32 = n.split('-').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.); let fam = if n == "gemini-flash-latest" { 3 } else if n.contains("lite") { 1 } else if n.contains("flash") { 2 } else { 0 }; let pre = n.contains("preview") || n.contains("exp"); (std::cmp::Reverse(fam), pre, std::cmp::Reverse((ver * 100.) as i32), n.to_string()) }; v.sort_by_key(|n| rank(n)); v.dedup(); Ok(v)
+    let rank = |n: &str| { let ver: f32 = n.split('-').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0.); let fam = if n == "gemini-flash-latest" { 3 } else if n.contains("lite") { 1 } else if n.contains("flash") { 2 } else { 0 }; let pre = n.contains("preview") || n.contains("exp"); (std::cmp::Reverse(fam), pre, std::cmp::Reverse((ver * 100.) as i32), n.to_string()) }; v.sort_by_key(|n| rank(&n.id)); Ok(v)
 }
 /// One generation call returning the model's text. `img` is attached only when the user approved it.
 pub fn generate(key: &str, model: &str, system: &str, user: &str, schema: Option<J>, img: Option<&[u8]>) -> std::result::Result<String, String> {

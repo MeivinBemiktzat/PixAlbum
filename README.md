@@ -6,7 +6,7 @@
 
 ## התקנה
 
-אין צורך בהתקנה. מעתיקים את התיקייה `app` למחשב ומפעילים את `PixAlbum.exe`. התיקייה `assets` חייבת להישאר ליד קובץ ההפעלה.
+מורידים את `PixAlbum-Setup-<גרסה>.exe` מעמוד [המהדורות](https://github.com/MeivinBemiktzat/PixAlbum/releases/latest) ומפעילים. קובץ ההתקנה כולל הכול, ואין צורך בהרשאות מנהל.
 
 הפרויקטים נשמרים אוטומטית ב־`%APPDATA%\PixAlbum`. התמונות המקוריות אינן משתנות ואינן מועתקות.
 
@@ -27,7 +27,13 @@
 
 `./build.sh` בונה ב־Linux עם mingw-w64 ויוצר את `app/PixAlbum.exe`. ההפעלה `./build.sh plain` משתמשת ב־Rust יציב בלבד, ומפיקה קובץ גדול יותר.
 
+`./build.sh setup` יוצר גם את קובץ ההתקנה בתיקייה `dist` (נדרש `nsis`).
+
 הפעלה משורת הפקודה: `PixAlbum.exe --auto <תיקייה> <קובץ.pdf> [הוראות] [סגנון] [dpi]`
+
+## פרסום גרסה
+
+מעדכנים את `version` בקובץ `Cargo.toml`, מוסיפים תיאור בקובץ `docs/releases/<גרסה>.md` ודוחפים. GitHub Actions בונה את קובץ ההתקנה, בודק אותו על Windows ומפרסם מהדורה.
 
 רישיונות הרכיבים: `app/assets/licenses`.
 
