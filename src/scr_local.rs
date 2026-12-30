@@ -8,7 +8,7 @@ use std::time::Instant;
 
 fn gb(n: u64) -> String { let g = n as f64 / 1e9; if g < 1. { format!("{:.0} מ״ב", n as f64 / 1e6) } else { format!("{g:.1} ג״ב") } }
 /// Command line check: PixAlbum.exe --ask <model.gguf> <text> [picture.jpg]
-pub fn ask(a: &[String]) -> Result<String, String> { let m = local::describe(Path::new(a.first().ok_or("missing model")?))?; let img = a.get(2).and_then(|p| std::fs::read(p).ok()); let r = local::generate(&m, true, "Answer briefly.", a.get(1).map(|s| s.as_str()).unwrap_or("Hello"), None, img.as_deref(), 64); local::stop(); r.map(|(s, t)| format!("{t:.1} tokens/s: {s}")) }
+pub fn ask(a: &[String]) -> Result<String, String> { let m = local::describe(&std::path::absolute(a.first().ok_or("missing model")?).map_err(|e| e.to_string())?)?; let img = a.get(2).and_then(|p| std::fs::read(p).ok()); let r = local::generate(&m, true, "Answer briefly.", a.get(1).map(|s| s.as_str()).unwrap_or("Hello"), None, img.as_deref(), 64); local::stop(); r.map(|(s, t)| format!("{t:.1} tokens/s: {s}")) }
 
 impl App {
     pub fn set_local(&mut self, on: bool) { if self.st.local == on { return; } if self.cr.busy { self.cancel_ai() } self.st.local = on; if !on { self.ltest.clear(); std::thread::spawn(local::stop); } self.save_settings(); if !on { self.load_models(true) } }

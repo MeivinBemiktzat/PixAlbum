@@ -10,7 +10,24 @@ permissions:
 env:
   CARGO_TERM_COLOR: never
 jobs:
+  linux-arm-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - id: e
+        uses: actions/cache@v4
+        with: { path: target/linux-arm/engine.tgz, key: "linux-arm-${{ hashFiles('tools/linux_arm_engine.sh') }}" }
+      - if: steps.e.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358' >/dev/null
+          ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 tools/linux_arm_engine.sh
+      - uses: actions/upload-artifact@v4
+        with: { name: linux-arm-engine, path: target/linux-arm/engine.tgz, if-no-files-found: error, retention-days: 1 }
+
   linux:
+    needs: linux-arm-engine
     strategy:
       fail-fast: false
       matrix: { os: [ubuntu-22.04, ubuntu-22.04-arm] }
@@ -25,12 +42,15 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/port", key: "port-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}" }
+      - uses: actions/download-artifact@v4
+        with: { name: linux-arm-engine, path: target/linux-arm }
       - run: tools/linux.sh
       - name: Check the installed package
         run: |
           sudo apt-get install -yq ./dist/*.deb
           python3 tools/test_pics.py pics
           cargo test --profile port google_answers -- --ignored
+          cargo test -p pxnn --release
           tools/test_desktop.sh /usr/bin/pixalbum
           mkdir t; tar xzf dist/*.tar.gz -C t
           ./t/PixAlbum-*/install.sh

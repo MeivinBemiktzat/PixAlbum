@@ -106,9 +106,27 @@ unsafe fn kern_avx(n: usize, p: *const f32, w: *const f32, s: usize, m: usize, b
     let o = out.as_mut_ptr();
     match m { 1 => kern_m::<1>(n, p, w, s, bias, o), 2 => kern_m::<2>(n, p, w, s, bias, o), 3 => kern_m::<3>(n, p, w, s, bias, o), 4 => kern_m::<4>(n, p, w, s, bias, o), 5 => kern_m::<5>(n, p, w, s, bias, o), _ => kern_m::<6>(n, p, w, s, bias, o) }
 }
+#[cfg(target_arch = "aarch64")]
+unsafe fn kern_n<const M: usize>(n: usize, pack: *const f32, w: *const f32, stride: usize, bias: &[f32], out: *mut f32) {
+    use std::arch::aarch64::*;
+    let mut a = [[vdupq_n_f32(0.0); 4]; M];
+    for k in 0..M { a[k] = [vdupq_n_f32(bias[k]); 4] }
+    for i in 0..n {
+        let r = pack.add(i * 16); let x = [vld1q_f32(r), vld1q_f32(r.add(4)), vld1q_f32(r.add(8)), vld1q_f32(r.add(12))];
+        for k in 0..M { let v = vdupq_n_f32(*w.add(k * stride + i)); for j in 0..4 { a[k][j] = vfmaq_f32(a[k][j], x[j], v) } }
+    }
+    for k in 0..M { for j in 0..4 { vst1q_f32(out.add(k * 16 + j * 4), a[k][j]) } }
+}
+#[cfg(target_arch = "aarch64")]
+unsafe fn kern_neon(n: usize, p: *const f32, w: *const f32, s: usize, m: usize, bias: &[f32], out: &mut [f32; 96]) {
+    let o = out.as_mut_ptr();
+    match m { 1 => kern_n::<1>(n, p, w, s, bias, o), 2 => kern_n::<2>(n, p, w, s, bias, o), 3 => kern_n::<3>(n, p, w, s, bias, o), 4 => kern_n::<4>(n, p, w, s, bias, o), 5 => kern_n::<5>(n, p, w, s, bias, o), _ => kern_n::<6>(n, p, w, s, bias, o) }
+}
 fn kern(avx: bool, n: usize, pack: &[f32], w: &[f32], stride: usize, m: usize, bias: &[f32], out: &mut [f32; 96]) {
     #[cfg(target_arch = "x86_64")]
     if avx { assert!(pack.len() >= n * 16 && w.len() >= (m - 1) * stride + n && bias.len() >= m); unsafe { return kern_avx(n, pack.as_ptr(), w.as_ptr(), stride, m, bias, out) } }
+    #[cfg(target_arch = "aarch64")]
+    if avx { assert!(pack.len() >= n * 16 && w.len() >= (m - 1) * stride + n && bias.len() >= m); unsafe { return kern_neon(n, pack.as_ptr(), w.as_ptr(), stride, m, bias, out) } }
     let _ = avx;
     for k in 0..m {
         let mut a = [bias[k]; 16];
@@ -121,7 +139,7 @@ fn conv(t: &T, oc: usize, ic: usize, k: usize, s: usize, p: usize, g: usize, w: 
     #[cfg(target_arch = "x86_64")]
     let avx = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma");
     #[cfg(not(target_arch = "x86_64"))]
-    let avx = false;
+    let avx = cfg!(target_arch = "aarch64"); // every ARM64 processor has NEON
     let (oh, ow) = ((t.h + 2 * p - k) / s + 1, (t.w + 2 * p - k) / s + 1);
     let mut out = vec![0f32; oc * oh * ow];
     let (n, og) = (ic * k * k, oc / g);
@@ -149,4 +167,21 @@ fn conv(t: &T, oc: usize, ic: usize, k: usize, s: usize, p: usize, g: usize, w: 
         x0 += 16;
     } } }
     T { c: oc, h: oh, w: ow, d: out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The fast path of this processor must agree with the plain one.
+    #[test]
+    fn fast_path_agrees() {
+        #[cfg(target_arch = "x86_64")]
+        if !(is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma")) { return }
+        let mut q = 7u32; let mut f = |n: usize| (0..n).map(|_| { q = q.wrapping_mul(1664525).wrapping_add(1013904223); (q >> 8) as f32 / 8388608.0 - 1.0 }).collect::<Vec<f32>>();
+        for n in [1, 9, 144] { for m in 1..=6 {
+            let (p, w, b) = (f(n * 16), f(n * m), f(m)); let (mut x, mut y) = ([0f32; 96], [0f32; 96]);
+            kern(true, n, &p, &w, n, m, &b, &mut x); kern(false, n, &p, &w, n, m, &b, &mut y);
+            for i in 0..96 { assert!((x[i] - y[i]).abs() < 1e-4, "{n} {m} {i}: {} {}", x[i], y[i]) }
+        } }
+    }
 }
