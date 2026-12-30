@@ -17,7 +17,7 @@ star heart eye eye-closed eye-slash smiley smiley-sad smiley-meh drop-half funne
 sticker flower stack arrow-line-up arrow-line-down flip-horizontal arrows-out arrows-in crop swap shuffle lock-simple lock-simple-open file-pdf file-image printer
 paint-brush-broad paint-bucket sliders-horizontal globe-simple shield-check cloud-slash cpu lightning play calendar-blank clock dots-three list arrows-merge
 hand-pointing thumbs-up thumbs-down camera frame-corners rectangle circle arrows-clockwise link-simple question chat-circle-dots sun moon download-simple upload-simple rows columns selection-all
-arrow-counter-clockwise map-pin crown tree cake notebook minus""".split()
+arrow-counter-clockwise map-pin crown tree cake notebook minus magnet-straight clipboard-text scissors""".split()
 with open('app/assets/icons.txt','w') as f:
     for n in UI:
         r,_=paths('regular',n); a,b=paths('duotone',n); fl,_=paths('fill',n)

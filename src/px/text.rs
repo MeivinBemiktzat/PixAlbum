@@ -50,7 +50,7 @@ struct Gl { f: &'static Font, g: u16, x: f32, y: f32 }
 /// A character cell: UTF-16 range, horizontal span and direction.
 struct Ch { a: usize, b: usize, x: f32, w: f32, rtl: bool }
 struct Line { y: f32, h: f32, a: usize, b: usize, edge: f32, cells: Vec<Ch> }
-pub struct Layout { gl: Vec<Gl>, lines: Vec<Line>, size: f32, fat: bool, pub w: f32, pub h: f32, tw: f32, th: f32, pub tex: RefCell<Option<(f32, crate::gfx::Bmp, f32, f32)>>, pub key: Key }
+pub struct Layout { gl: Vec<Gl>, lines: Vec<Line>, size: f32, fat: bool, pub w: f32, tw: f32, th: f32, pub tex: RefCell<Option<(f32, crate::gfx::Bmp, f32, f32)>>, pub key: Key }
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Key { pub s: String, pub font: u8, pub size: u32, pub bold: bool, pub al: u8, pub wrap: bool, pub w: u32, pub h: u32, pub near: bool, pub trim: bool }
 
@@ -67,7 +67,7 @@ impl Layout {
         let cs: Vec<(usize, char)> = key.s.char_indices().collect(); let (mut lo, mut hi) = (0, cs.len()); let cut = |n: usize| format!("{}…", key.s[..cs.get(n).map(|c| c.0).unwrap_or(key.s.len())].trim_end()); while lo + 1 < hi { let m = (lo + hi) / 2; if Self::build(fs, main, fat, &cut(m), &key, size, w, h).tw <= w { lo = m } else { hi = m } } Some(Self::build(fs, main, fat, &cut(lo), &key, size, w, h)) }
     #[allow(clippy::too_many_arguments)]
     fn build(fs: &'static Fonts, main: &'static Font, fat: bool, s: &str, key: &Key, size: f32, w: f32, h: f32) -> Layout {
-        let mut o = Layout { gl: vec![], lines: vec![], size, fat, w, h, tw: 0., th: 0., tex: RefCell::new(None), key: key.clone() }; let mut u16base = 0; let mut y = 0.;
+        let mut o = Layout { gl: vec![], lines: vec![], size, fat, w, tw: 0., th: 0., tex: RefCell::new(None), key: key.clone() }; let mut u16base = 0; let mut y = 0.;
         for para in s.split('\n') {
             let mut u = vec![0usize; para.len() + 1]; { let mut n = u16base; for (i, c) in para.char_indices() { for k in 0..c.len_utf8() { u[i + k] = n } n += c.len_utf16() } u[para.len()] = n }
             let bidi = BidiInfo::new(para, Some(Level::rtl())); let mut font: Vec<&'static Font> = Vec::with_capacity(para.len()); let mut cur = main;

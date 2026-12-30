@@ -41,11 +41,12 @@ fn go(args: Vec<String>) -> Result<(), String> { unsafe {
     if !assets().join("fonts").is_dir() { return Err("תיקיית assets חסרה. התקינו את פיקסאלבום מחדש.".into()); }
     let mut us = SDL_Rect::default(); let dsp = SDL_GetPrimaryDisplay(); SDL_GetDisplayUsableBounds(dsp, &mut us); let ds = SDL_GetDisplayContentScale(dsp).max(0.5); let big = us.w as f32 / ds < 1480.;
     let dens = if cfg!(target_os = "macos") { 1. } else { ds }; let (w, h) = (((1400. * dens) as i32).min((us.w * 95 / 100).max(400)), ((880. * dens) as i32).min((us.h * 92 / 100).max(300)));
+    super::phone(); let test = super::TEST.get().and_then(|t| t.as_ref()).and_then(|t| t.split_once('x')).and_then(|t| Some((t.0.parse().ok()?, t.1.parse().ok()?))); let (w, h) = test.unwrap_or((w, h)); let mice = test.is_none(); if !mice { SDL_SetHint(c"SDL_MOUSE_TOUCH_EVENTS".as_ptr(), c"1".as_ptr()); }
     let win = SDL_CreateWindow(cs("פיקסאלבום").as_ptr(), w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN); if win.is_null() { return Err(sdl_err()); } WIN.store(win, Relaxed);
     let rn = SDL_CreateRenderer(win, std::ptr::null()); if rn.is_null() { return Err(sdl_err()); } SDL_SetRenderVSync(rn, 1); SDL_SetRenderDrawBlendMode(rn, SDL_BLENDMODE_BLEND); ALIVE.store(true, Relaxed);
     let max = SDL_GetNumberProperty(SDL_GetRendererProperties(rn), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 4096).clamp(2048, 16384) as i32; WAKE.store(SDL_RegisterEvents(1), Relaxed);
     if cfg!(target_os = "linux") { if let Ok(p) = crate::load::decode(&assets().join("icon.png"), 1, 256) { let mut d = p.d; let s = SDL_CreateSurfaceFrom(p.w as i32, p.h as i32, SDL_PIXELFORMAT_ARGB8888, d.as_mut_ptr() as _, p.w as i32 * 4); if !s.is_null() { SDL_SetWindowIcon(win, s); SDL_DestroySurface(s); } } }
-    if !crate::os::PHONE { SDL_SetWindowMinimumSize(win, (1060. * dens) as i32, (680. * dens) as i32); if big { SDL_MaximizeWindow(win); } } SDL_ShowWindow(win); SDL_StopTextInput(win);
+    if !crate::os::phone() { SDL_SetWindowMinimumSize(win, (1060. * dens) as i32, (680. * dens) as i32); if big { SDL_MaximizeWindow(win); } } SDL_ShowWindow(win); SDL_StopTextInput(win);
     let (dl, dsrc) = load_decor(); let g = Gfx::new(Out::Screen(rn, max), &assets(), dsrc.clone()); let mut ui = Ui::new(g); ui.clipboard = Some(clipboard); let app = Box::into_raw(Box::new(App::new(ui, dl, dsrc, 1.))); APP.store(app, Relaxed); SDL_AddEventWatch(Some(watch), std::ptr::null_mut()); let app = &mut *app;
     let mut i = Input { drops: args, x: -1e4, y: -1e4, ..Default::default() }; let (mut dirty, mut live, mut last, mut quit, mut typing) = (true, true, Instant::now(), false, false); let cur: Vec<*mut SDL_Cursor> = [SDL_SYSTEM_CURSOR_DEFAULT, SDL_SYSTEM_CURSOR_POINTER, SDL_SYSTEM_CURSOR_TEXT, SDL_SYSTEM_CURSOR_MOVE, SDL_SYSTEM_CURSOR_NWSE_RESIZE, SDL_SYSTEM_CURSOR_NESW_RESIZE, SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE].into_iter().map(|c| SDL_CreateSystemCursor(c)).collect(); let mut shown = 0u8;
     let mut fingers: Vec<(u64, f32, f32)> = vec![]; let mut tch: Option<Touch> = None; let mut tap = (Instant::now(), -1e4f32, -1e4f32); let mut leave = false; let mut view = View::default(); let _ = start;
@@ -55,6 +56,7 @@ fn go(args: Vec<String>) -> Result<(), String> { unsafe {
             let t = SDL_EventType(e.r#type); let md = SDL_GetModState(); let (c, s) = (md & (SDL_KMOD_CTRL | SDL_KMOD_GUI) != 0, md & SDL_KMOD_SHIFT != 0); let pd = SDL_GetWindowPixelDensity(win).max(0.1); let pt = |x: f32, y: f32| ((x * pd - view.x) / view.k, (y * pd - view.y) / view.k); let mut stop = false; dirty = true;
             match t {
                 SDL_EVENT_QUIT | SDL_EVENT_WINDOW_CLOSE_REQUESTED | SDL_EVENT_TERMINATING => quit = true,
+                SDL_EVENT_MOUSE_MOTION | SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP | SDL_EVENT_WINDOW_MOUSE_LEAVE if !mice => {}
                 SDL_EVENT_MOUSE_MOTION => { (i.x, i.y) = pt(e.motion.x, e.motion.y); i.touch = false; i.ctrl = c; i.shift = s }
                 SDL_EVENT_WINDOW_MOUSE_LEAVE => if !i.down { i.x = -1e4; i.y = -1e4 },
                 SDL_EVENT_MOUSE_BUTTON_DOWN if e.button.button == 1 => { (i.x, i.y) = pt(e.button.x, e.button.y); i.touch = false; i.down = true; i.press = true; i.dbl = e.button.clicks == 2; i.ctrl = c; i.shift = s; SDL_CaptureMouse(true); stop = true }
@@ -95,7 +97,7 @@ impl View { fn of(win: *mut SDL_Window, sw: f32, sh: f32) -> View {
     let d = unsafe { SDL_GetWindowDisplayScale(win) }.max(0.5); #[cfg(target_os = "android")] let (l, t, r, b, kb) = super::droid::insets(); #[cfg(not(target_os = "android"))] let (l, t, r, b, kb): (f32, f32, f32, f32, f32) = (0., 0., 0., 0., 0.);
     let (pw, ph) = ((sw - l - r).max(8.), (sh - t - b.max(kb)).max(8.)); let full = (sh - t - b).max(8.);
     // phones held upright get the narrow layout; everything else needs the full desktop area
-    let k = if crate::os::PHONE { if pw < full * 1.05 { d.min(pw / 400.).max(pw / 760.) } else { d.min(pw / 1060.).min(full / 600.) } } else { d.min(pw / 760.).min(ph / 560.) }.max(0.3); View { k, x: l, y: t, w: pw / k, h: ph / k, sw, sh, kb: kb > 0. } } }
+    let k = if crate::os::phone() { if pw < full * 1.05 { d.min(pw / 400.).max(pw / 760.) } else { d.min(pw / 1060.).min(full / 600.) } } else { d.min(pw / 760.).min(ph / 560.) }.max(0.3); View { k, x: l, y: t, w: pw / k, h: ph / k, sw, sh, kb: kb > 0. } } }
 
 // ---------------------------------------------------------------- system dialogs
 #[cfg(not(target_os = "android"))]

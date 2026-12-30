@@ -57,7 +57,7 @@ fn why() -> String {
 }
 /// Makes sure the model is loaded and returns its address.
 fn ready(m: &LModel, gpu: bool, need: usize) -> Res<(u16, String, u32)> {
-    if !engine().exists() { return Err("מנוע ה־AI המקומי חסר בתיקיית התוכנה. התקינו את פיקסאלבום מחדש".into()); } if !Path::new(&m.path).exists() { return Err("קובץ המודל לא נמצא. ייתכן שהועבר, נמחק או נמצא בכונן שאינו מחובר".into()); }
+    if !engine().exists() { return Err("מנוע ה־AI המקומי חסר בתיקיית התוכנה. התקינו את פיקסאלבום מחדש".into()); } if !Path::new(&m.path).exists() { return Err(crate::ui::say("קובץ המודל לא נמצא. ייתכן שהועבר, נמחק או נמצא בכונן שאינו מחובר").into_owned()); }
     let sig = format!("{}|{}|{gpu}", m.path, m.mm); let ctx = [8192, 16384, 32768].into_iter().find(|c| *c >= need).ok_or("ההוראה והפרויקט ארוכים מדי למודל המקומי")?;
     { let mut s = SRV.lock().map_err(|e| e.to_string())?; if let Some(s) = s.as_mut() { if s.sig == sig && s.ctx >= need && matches!(s.child.try_wait(), Ok(None)) { return Ok((s.port, s.key.clone(), s.no)); } } } stop(); STATE.store(1, Relaxed);
     for gpu in if gpu { &[true, false][..] } else { &[false] } {

@@ -18,19 +18,27 @@ struct Menu { id: u64, at: R, items: Vec<String>, sel: usize, scroll: f32, age: 
 struct Ed { caret: usize, anchor: usize, scroll: f32, blink: f32, undo: Vec<Vec<u16>> }
 pub struct Ui { pub g: Gfx, pub p: Pal, pub i: Input, pub w: f32, pub h: f32, pub t: f64, pub dt: f32, pub on: bool, pub anim_on: bool, pub active: u64, pub focus: u64, pub cursor: u8, pub clip: Vec<R>, an: HashMap<u64, f32>, sc: HashMap<u64, (f32, f32)>, menu: Option<Menu>, menu_res: Option<(u64, usize)>, tip: Option<(String, R)>, tip_t: (u64, f32), toasts: Vec<(String, u8, f32)>, pub toast_y: f32, ed: Ed, pub clipboard: Option<fn(Option<&str>) -> Option<String>>, pub key_used: bool, /// Narrow layout for phones held upright.
     pub slim: bool, pub kb: bool, pub leave: bool, pub secret: bool, /// The pressed control keeps the finger; otherwise a moving finger scrolls.
-    pub grab: bool, sw: Sw }
+    pub grab: bool, sw: Sw, /// Edit commands above a text field on a touch screen, and keys they send.
+    bar: Option<(u64, R, bool)>, send: Vec<(u16, bool, bool)>, focus0: u64 }
 /// A finger on the screen. `st`: 0 not decided, 1 starts to move up or down, 2 starts to move sideways, 3 scrolls.
 #[derive(Default)]
-struct Sw { st: u8, own: u64, at: (f32, f32), last: (f32, f32), d: (f32, f32), v: (f32, f32), long: bool, fling: HashMap<u64, f32> }
+struct Sw { st: u8, dbl: bool, own: u64, at: (f32, f32), last: (f32, f32), d: (f32, f32), v: (f32, f32), long: bool, fling: HashMap<u64, f32> }
 /// Marks a finger that scrolls, so nothing under it is pressed.
 const SWIPE: u64 = u64::MAX;
 pub fn id(s: &str, n: usize) -> u64 { let mut h = 0xcbf29ce484222325u64; for b in s.bytes() { h = (h ^ b as u64).wrapping_mul(0x100000001b3) } (h ^ n as u64).wrapping_mul(0x100000001b3) | 1 }
 
+/// Adapts wording to the system. Used only on the program's own sentences, never on the user's text.
+pub fn say(s: &str) -> std::borrow::Cow<'_, str> {
+    if cfg!(windows) { return s.into(); } let key = [(", מוצפן בחשבון ה־Windows שלכם", if cfg!(target_os = "android") { ", מוצפן במאגר המפתחות של Android" } else { ", מוצפן במפתח שרק המשתמש שלכם יכול לקרוא" })];
+    const MAC: &[(&str, &str)] = &[("Ctrl", "Cmd")]; const NONE: &[(&str, &str)] = &[];
+    const PHONE: &[(&str, &str)] = &[(" (Ctrl+Z)", ""), (" (Ctrl+Y)", ""), (" (Ctrl+D)", ""), (" (Ctrl+V)", " בלחיצה ארוכה"), (" (Delete)", ""), ("עם Ctrl+Z", "בכפתור הביטול"), ("Ctrl ולחיצה", "לחיצה ארוכה"), (", או לגרור אותה לכאן", ""), ("אפשר גם לגרור לכאן תיקייה", "בוחרים תיקייה מהמכשיר"), (", או גררו לכאן קובץ GGUF", ""), ("גררו תמונה לעמוד, או לחצו להוספה", "לחצו להוספה, או לחצו לחיצה ארוכה וגררו"), ("גררו אליו תמונות", "בחרו לו תמונות"), ("להעתיק ממחשב אחר", "להעתיק מהמחשב"), ("במחשב", "במכשיר"), ("המחשב", "המכשיר"), ("בכרטיס המסך", "במעבד הגרפי"), ("בכונן שאינו מחובר", "בכרטיס זיכרון שהוצא"), ("בכונן", "במכשיר")];
+    let list = if crate::os::phone() { PHONE } else if cfg!(target_os = "macos") { MAC } else { NONE }; let mut o = std::borrow::Cow::Borrowed(s); for (a, b) in key.iter().chain(list) { if o.contains(a) { o = o.replace(a, b).into() } } o }
+
 impl Ui {
-    pub fn new(g: Gfx) -> Ui { Ui { g, p: LIGHT, i: Input::default(), w: 0., h: 0., t: 0., dt: 0.016, on: true, anim_on: false, active: 0, focus: 0, cursor: 0, clip: vec![], an: HashMap::new(), sc: HashMap::new(), menu: None, menu_res: None, tip: None, tip_t: (0, 0.), toasts: vec![], toast_y: 34., ed: Ed::default(), clipboard: None, key_used: false, slim: false, kb: false, leave: false, secret: false, grab: false, sw: Sw::default() } }
-    pub fn begin(&mut self, w: f32, h: f32, dt: f32) { self.w = w; self.h = h; self.dt = dt.clamp(0.001, 0.05); self.t += dt.clamp(0.001, 5.) as f64; self.toast_y = 34.; self.anim_on = false; self.cursor = 0; self.tip = None; self.on = self.menu.is_none(); self.key_used = false; self.clip.clear(); self.finger() }
+    pub fn new(g: Gfx) -> Ui { Ui { g, p: LIGHT, i: Input::default(), w: 0., h: 0., t: 0., dt: 0.016, on: true, anim_on: false, active: 0, focus: 0, cursor: 0, clip: vec![], an: HashMap::new(), sc: HashMap::new(), menu: None, menu_res: None, tip: None, tip_t: (0, 0.), toasts: vec![], toast_y: 34., ed: Ed::default(), clipboard: None, key_used: false, slim: false, kb: false, leave: false, secret: false, grab: false, sw: Sw::default(), bar: None, send: vec![], focus0: 0 } }
+    pub fn begin(&mut self, w: f32, h: f32, dt: f32) { self.w = w; self.h = h; self.dt = dt.clamp(0.001, 0.05); self.t += dt.clamp(0.001, 5.) as f64; self.toast_y = 34.; self.anim_on = false; self.cursor = 0; self.tip = None; self.on = self.menu.is_none(); self.key_used = false; self.clip.clear(); self.focus0 = self.focus; self.finger(); self.i.keys.append(&mut self.send); self.edit_bar(false) }
     fn finger(&mut self) {
-        let (p, i) = ((self.i.x, self.i.y), &self.i); let s = &mut self.sw; if i.press { *s = Sw { at: p, last: p, ..Sw::default() }; self.grab = false } if !i.touch { return; } s.d = (0., 0.); if i.long { s.long = true }
+        let (p, i) = ((self.i.x, self.i.y), &self.i); let s = &mut self.sw; if i.press { *s = Sw { at: p, last: p, dbl: i.dbl, ..Sw::default() }; self.grab = false } if !i.touch { return; } s.d = (0., 0.); if i.long { s.long = true }
         if i.down || i.release { s.d = (p.0 - s.last.0, p.1 - s.last.1); s.last = p; let k = (self.dt * 22.).min(1.); if i.down { s.v = (s.v.0 + (s.d.0 / self.dt - s.v.0) * k, s.v.1 + (s.d.1 / self.dt - s.v.1) * k) } let (x, y) = ((p.0 - s.at.0).abs(), (p.1 - s.at.1).abs()); if s.st == 0 && !self.grab && x.max(y) > 9. { s.st = if y >= x { 1 } else { 2 } } }
         // a long press showed a hint or a preview; lifting the finger does nothing more
         if i.release && s.long && !self.grab { self.active = SWIPE } if i.cancel && self.active != 0 { self.active = SWIPE } }
@@ -38,11 +46,22 @@ impl Ui {
     pub fn swipe(&mut self, i: u64, q: R) -> Option<((f32, f32), bool)> { if !self.i.touch || self.sw.st != 3 || !self.on { return None; } if self.sw.own == 0 && q.has(self.sw.at.0, self.sw.at.1) && self.clip.last().is_none_or(|c| c.has(self.sw.at.0, self.sw.at.1)) { self.sw.own = i } if self.sw.own != i { return None; } Some((self.sw.d, self.i.release)) }
     /// Is the finger resting on this place? Used to pick things up with a long press.
     pub fn held_long(&self, q: R) -> bool { self.i.touch && self.sw.long && self.i.down && q.has(self.sw.at.0, self.sw.at.1) }
+    /// A quick sideways move inside `q`: 1 to the left, -1 to the right.
+    pub fn flick(&mut self, i: u64, q: R) -> i32 { match self.swipe(i, q) { Some((_, true)) => { let (x, y) = (self.sw.last.0 - self.sw.at.0, self.sw.last.1 - self.sw.at.1); if x.abs() > 40. && x.abs() > y.abs() * 1.3 { if x < 0. { 1 } else { -1 } } else { 0 } } _ => 0 } }
+    /// Sideways speed of the finger that was just lifted.
+    pub fn speed(&self) -> f32 { self.sw.v.0 }
+    /// A second tap in the same place, just lifted.
+    pub fn tap2(&self) -> bool { self.i.touch && self.i.release && self.sw.dbl && (self.sw.last.0 - self.sw.at.0).hypot(self.sw.last.1 - self.sw.at.1) < 9. }
+    /// Commands above a text field: opened by a long press, since there are no keyboard shortcuts.
+    fn edit_bar(&mut self, draw: bool) {
+        let Some((f, q, on)) = self.bar else { return }; if self.focus != f { self.bar = None; return; } let it = [("הדבקה", 0x56u16), ("העתקה", 0x43), ("גזירה", 0x58), ("הכול", 0x41)]; let w = (self.w - 16.).min(280.); let b = r((q.cx() - w / 2.).clamp(8., (self.w - w - 8.).max(8.)), if q.y > 52. { q.y - 48. } else { q.bottom() + 6. }, w, 42.); let z = w / 4.;
+        if draw { self.g.shadow(b, 14., 5., 0.4); self.g.rr(b, 12., 0xf4202338); for (k, (t, _)) in it.iter().enumerate() { self.g.text(t, r(b.right() - z * (k + 1) as f32, b.y, z, b.h), 0, 14., false, Al::Center, false, 0xffffffff) } return; }
+        let over = b.has(self.i.x, self.i.y); if self.i.press { if over { self.bar = Some((f, q, true)); self.i.press = false } else { self.bar = None } } else if self.i.release && on { self.i.release = false; self.i.down = false; self.active = 0; if over { let k = ((b.right() - self.i.x) / z) as usize; self.i.keys.push((it[k.min(3)].1, true, false)); if k != 3 { self.bar = None } } } if on && self.i.release { self.bar = Some((f, q, false)) } }
     pub fn swiping(&self) -> bool { self.active == SWIPE }
     /// Is input allowed for the main layer (no menu is open)?
     pub fn free(&self) -> bool { self.menu.is_none() }
     pub fn end(&mut self) {
-        self.draw_menu(); let used = self.tip.take();
+        self.draw_menu(); self.edit_bar(true); let used = self.tip.take();
         if let Some((s, q)) = used { let i = id(&s, q.x as usize); if self.tip_t.0 != i { self.tip_t = (i, 0.) } self.tip_t.1 += self.dt; if self.tip_t.1 < if self.i.touch { 0. } else { 0.45 } { self.anim_on = true } else { let (w, _) = self.g.measure(&s, 0, 12.5, false, 10000.); let w = w + 22.; let x = (q.cx() - w / 2.).clamp(6., (self.w - w - 6.).max(6.)); let y = if q.bottom() + 36. > self.h { q.y - 34. } else { q.bottom() + 6. }; self.g.shadow(r(x, y, w, 27.), 9., 2., 0.35); self.g.rr(r(x, y, w, 27.), 7., 0xf0212438); self.g.text(&s, r(x, y, w, 27.), 0, 12.5, false, Al::Center, false, 0xffffffff) } } else { self.tip_t = (0, 0.) }
         let mut y = self.h - self.toast_y; let dt = self.dt; let mut k = 0; while k < self.toasts.len() { self.toasts[k].2 -= dt; if self.toasts[k].2 <= 0. { self.toasts.remove(k); } else { k += 1 } }
         for (s, kind, t) in self.toasts.clone().into_iter().rev() { self.anim_on = true; let a = (t * 3.).min(1.).min(((if kind == 1 { 7. } else { 4.5 }) - t) * 5. + 0.05).clamp(0., 1.); let mw = (self.w - 120.).min(620.); let (w, h) = self.g.measure(&s, 0, 14., false, mw); let (bw, bh) = (w + 66., h + 24.); y -= bh; let q = r(self.w / 2. - bw / 2., y + (1. - a) * 18., bw, bh); self.g.shadow(q, 20., 6., 0.35 * a); self.g.rr(q, 14., alpha(0xf4202338, a)); self.g.icon(if kind == 1 { "warning-circle" } else { "check-circle" }, q.right() - 36., q.cy() - 11., 22., alpha(if kind == 1 { 0xffff8a96 } else { 0xff7fe0b8 }, a), 1); self.g.text(&s, r(q.x + 18., q.y, w + 4., bh), 0, 14., false, Al::Right, true, alpha(0xffffffff, a)); y -= 10.; }
@@ -57,7 +76,7 @@ impl Ui {
     pub fn set_anim(&mut self, i: u64, v: f32) { self.an.insert(i, v); }
     /// (hovered, held, clicked)
     pub fn press(&mut self, i: u64, q: R) -> (bool, bool, bool) { let h = self.hit(q); if h && self.i.press { self.active = i } let held = self.active == i; let c = held && self.i.release && h; if h && (held || self.active == 0) { self.cursor = 1 } (h && (self.active == 0 || held), held && self.i.down, c) }
-    pub fn tipf(&mut self, q: R, s: &str) { if !s.is_empty() && ((self.hit(q) && !self.i.down && !self.i.touch) || (self.on && !self.grab && self.held_long(q))) { self.tip = Some((s.into(), q)) } }
+    pub fn tipf(&mut self, q: R, s: &str) { if !s.is_empty() && ((self.hit(q) && !self.i.down && !self.i.touch) || (self.on && !self.grab && self.held_long(q))) { self.tip = Some((say(s).into_owned(), q)) } }
 
     pub fn txt(&mut self, s: &str, q: R, size: f32, bold: bool, al: Al, c: u32) { self.g.text(s, q, 0, size, bold, al, false, c) }
     pub fn para(&mut self, s: &str, x: f32, y: f32, w: f32, size: f32, c: u32) -> f32 { let (_, h) = self.g.measure(s, 0, size, false, w); self.g.text(s, r(x, y, w, h + 1.), 0, size, false, Al::Right, true, c); h }
@@ -100,7 +119,7 @@ impl Ui {
     /// Text field. `mode`: 0 single line, 1 multi line, 2 password. Returns true when the text changed.
     pub fn edit(&mut self, i: u64, q: R, s: &mut String, hint: &str, mode: u8, size: f32) -> bool {
         let h = self.hit(q); if h { self.cursor = 2 } let mut u: Vec<u16> = s.encode_utf16().collect(); let multi = mode == 1; let pad = 13.; let inner = r(q.x + pad, q.y + if multi { 9. } else { 0. }, q.w - 2. * pad, q.h - if multi { 18. } else { 0. });
-        let touch = self.i.touch; if touch && h && self.i.press { self.active = i } if h && (if touch { self.i.release && self.active == i } else { self.i.press }) && self.focus != i { self.focus = i; self.ed = Ed { caret: u.len(), anchor: u.len(), ..Ed::default() } } let foc = self.focus == i; if foc && !h && self.on && (if touch { self.i.release && !self.swiping() } else { self.i.press }) { self.focus = 0 } let foc = foc && self.focus == i; if foc { self.secret = mode == 2 } let f = self.anim(i, foc as u8 as f32, 14.); self.field_bg(q, f);
+        let touch = self.i.touch; if touch && h && self.i.press { self.active = i } if h && (if touch { self.i.release && self.active == i } else { self.i.press }) && self.focus != i { self.focus = i; self.ed = Ed { caret: u.len(), anchor: u.len(), ..Ed::default() } } let foc = self.focus == i; if foc && self.focus0 == i && !h && self.on && (if touch { self.i.release && !self.swiping() } else { self.i.press }) { self.focus = 0 } let foc = foc && self.focus == i; if foc { self.secret = mode == 2 } if touch && h && self.i.long { if self.focus != i { self.focus = i; self.ed = Ed { caret: u.len(), anchor: u.len(), ..Ed::default() } } self.bar = Some((i, q, false)) } let f = self.anim(i, foc as u8 as f32, 14.); self.field_bg(q, f);
         let shown = if mode == 2 { "•".repeat(u.len()) } else { s.clone() }; let al = if mode == 2 { Al::Left } else { Al::Right }; let mk = |g: &mut Gfx, t: &str| { g.layout(t, 0, size, false, al, multi, inner.w, if multi { 100000. } else { inner.h }).map(|l| lay_edit(l, multi)) };
         let Some(mut l) = mk(&mut self.g, &shown) else { return false }; let mut ch = false;
         let nl: Vec<usize> = s.encode_utf16().enumerate().filter(|c| c.1 == 10 || c.1 == 13).map(|c| c.0).collect();
