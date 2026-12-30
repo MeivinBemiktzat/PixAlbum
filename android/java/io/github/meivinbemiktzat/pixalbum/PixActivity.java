@@ -150,6 +150,7 @@ public class PixActivity extends SDLActivity {
         else if (kind == 2) i = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf").putExtra(Intent.EXTRA_TITLE, name + ".pdf");
         else i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(kind == 1 ? "image/*" : "*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | (kind == 2 || kind == 4 ? Intent.FLAG_GRANT_WRITE_URI_PERMISSION : 0) | (kind == 0 ? Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION : 0));
+        i.putExtra("android.content.extra.SHOW_ADVANCED", true).putExtra("android.provider.extra.SHOW_ADVANCED", true); // older systems hide the internal storage otherwise
         answers.clear(); runOnUiThread(() -> { try { startActivityForResult(i, ASK_FILES); } catch (ActivityNotFoundException e) { say("במכשיר הזה אין מסך לבחירת קבצים"); answers.add(NOTHING); } });
         Object a = answer(); if (!(a instanceof Intent)) return null; Intent r = (Intent) a;
         try {
@@ -160,15 +161,20 @@ public class PixActivity extends SDLActivity {
             String n = clean(info(u).name); if (!n.toLowerCase(Locale.ROOT).endsWith(".pdf")) n += ".pdf"; String p = new File(d, n).getPath(); targets.put(p, u); return new String[]{p};
         } catch (RuntimeException e) { say("לא ניתן לפתוח את המיקום שנבחר"); return null; }
     }
+    /** Android 14 can leave the screen slightly dark after the permission window; asking for a dimming of zero clears it. */
+    private void undim() {
+        if (Build.VERSION.SDK_INT < 33) return; View v = getWindow().getDecorView();
+        v.postDelayed(() -> { Window w = getWindow(); w.setDimAmount(0); w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); v.postDelayed(() -> w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND), 300); }, 250);
+    }
     private Object answer() { try { return answers.take(); } catch (InterruptedException e) { return NOTHING; } }
-    @Override protected void onActivityResult(int code, int result, Intent data) { if (code == ASK_FILES) answers.add(result == Activity.RESULT_OK && data != null ? data : NOTHING); else super.onActivityResult(code, result, data); }
+    @Override protected void onActivityResult(int code, int result, Intent data) { if (code == ASK_FILES) { undim(); answers.add(result == Activity.RESULT_OK && data != null ? data : NOTHING); } else super.onActivityResult(code, result, data); }
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { if (code == ASK_RIGHTS) answers.add(NOTHING); else super.onRequestPermissionsResult(code, p, r); }
     /** With permission, pictures are used in place. Without it they are copied, so refusing is fine. */
     private void rights() {
         String p = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"; if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return;
         SharedPreferences s = getPreferences(MODE_PRIVATE); if (s.getBoolean("asked", false)) return; s.edit().putBoolean("asked", true).apply();
         answers.clear(); runOnUiThread(() -> requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{p, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"} : new String[]{p}, ASK_RIGHTS)); answer();
-        try { Thread.sleep(600); } catch (InterruptedException ignored) { } // Android 14 keeps the screen dim when the next window opens before this one has faded
+        undim(); try { Thread.sleep(700); } catch (InterruptedException ignored) { }
     }
 
     private static class Doc { String id, name = "", mime = ""; long size = -1, time; Uri uri; File to; }

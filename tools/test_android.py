@@ -1,5 +1,5 @@
 """Drives the installed APK in an emulator like a user: folder, album, editor, export, local AI. Screenshots go to check/."""
-import subprocess as sp, sys, time, re, glob, os
+import html, subprocess as sp, sys, time, re, glob, os
 API = int(sys.argv[1]); P = "io.github.meivinbemiktzat.pixalbum"; n = 0; bad = []
 def sh(*a, t=120): return sp.run(["adb", "shell", *a], capture_output=True, text=True, timeout=t).stdout
 def shot(name):
@@ -8,8 +8,8 @@ def front(): return P in "".join(l for l in sh("dumpsys", "activity", "activitie
 def dump():
     sh("uiautomator", "dump", "/sdcard/ui.xml"); x = sh("cat", "/sdcard/ui.xml"); out = []
     for m in re.finditer(r"<node [^>]*>", x):
-        g = lambda k: (re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1]; b = list(map(int, re.findall(r"\d+", g("bounds"))))
-        if len(b) == 4: out.append((g("text"), g("content-desc"), g("enabled") == "true", (b[0] + b[2]) // 2, (b[1] + b[3]) // 2))
+        g = lambda k: (re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1]; g2 = lambda k: html.unescape(g(k)).replace("\u201c", '"').replace("\u201d", '"'); b = list(map(int, re.findall(r"\d+", g("bounds"))))
+        if len(b) == 4: out.append((g2("text"), g2("content-desc"), g("enabled") == "true", (b[0] + b[2]) // 2, (b[1] + b[3]) // 2))
     return out
 def tap(x, y): sh("input", "tap", str(int(x)), str(int(y))); time.sleep(1.5)
 def find(*names):
@@ -53,7 +53,7 @@ for k in range(16):
     if click(model, "Internal storage", "SDCARD"): continue
     if not shown and click("More options"):
         shown = click("Show internal storage", "Show SD card", "Show advanced devices")
-        if not shown: sh("input", "keyevent", "BACK"); shown = True
+        if not shown: shot("menu"); print([d[:2] for d in dump()]); front() or sh("input", "keyevent", "BACK"); shown = True
         continue
     if click("Show roots", "Open navigation drawer"): continue
     time.sleep(2)
@@ -64,16 +64,21 @@ print("-- export"); nav(5); sh("input", "swipe", str(W // 2), str(int(H * 0.7)),
 from PIL import Image
 im = Image.open(sorted(glob.glob("check/*-export.png"))[0]).convert("RGB"); g = [y for y in range(top, int(bot - 62 * K), 4) if (lambda c: c[0] > 165 and c[0] > c[1] + 25 > c[2] + 65)(im.getpixel((int(W * 0.25), y)))]; print("gold rows", len(g))
 if g: tap(W / 2, sum(g) / len(g))
-time.sleep(4); shot("save-ask"); click("Save", "SAVE"); time.sleep(25); shot("exported"); pdf = [l for l in sh("find", "/sdcard/", "-name", "*.pdf").split("\n") if l.strip()]; print(pdf); size = int((re.findall(r"\d+", sh("stat", "-c", "%s", f"'{pdf[0].strip()}'")) or [0])[0]) if pdf else 0; check(size > 100000, f"PDF saved, {size} bytes")
+time.sleep(4); shot("save-ask"); click("Save", "SAVE"); [time.sleep(5) for _ in range(20) if not any(int(x) > 100000 for x in re.findall(r"\s(\d+)\s\d{4}-\d\d-\d\d", sh("ls", "-l", "/sdcard/DCIM/Family/*.pdf", "/sdcard/Download/*.pdf")))]; time.sleep(3); shot("exported"); pdf = [l for l in sh("find", "/sdcard/", "-name", "*.pdf").split("\n") if l.strip()]; print(pdf); size = int((re.findall(r"\d+", sh("stat", "-c", "%s", f"'{pdf[0].strip()}'")) or [0])[0]) if pdf else 0; check(size > 100000, f"PDF saved, {size} bytes")
 if pdf: sp.run(["adb", "pull", pdf[0].strip(), "check/album.pdf"], capture_output=True)
 print("-- typing"); nav(3); at(U / 2, 88 + 6 + 106); time.sleep(3); sh("input", "text", "family"); time.sleep(2); shot("keyboard"); sh("input", "keyevent", "BACK"); time.sleep(2); shot("keyboard-closed"); check(front(), "back closes only the keyboard")
 print("-- local AI"); nav(6); at(U * 0.27, 86 + 85); time.sleep(2); shot("settings"); at(14 + 18 + 73, 98 + 128 + 18 + 34); time.sleep(4); shot("model-ask")
-for k in range(10):
+went = False
+for k in range(14):
     if front() and k > 0: break
     if click("m.gguf"): continue
-    if click("Downloads", "Download"): continue
-    if click(model, "Internal storage"): continue
-    if not click("Show roots"): time.sleep(2)
+    if not went and click(model, "Internal storage"): went = True; time.sleep(1); continue
+    if went and click("Download"): continue
+    if went and k > 9 and click("Downloads"): continue
+    if not went and click("Show roots"): continue
+    if k == 6: shot("model-picker")
+    if went: sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.3)), "300")
+    time.sleep(2)
 time.sleep(45); shot("model"); print(sh("ps", "-A") if API > 25 else sh("ps")) if False else None
 check("llama-server" in (sh("ps", "-A") if API > 25 else sh("ps")), "the local AI engine runs")
 sh("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"); time.sleep(3); sh("am", "start", "-W", "-n", f"{P}/.PixActivity"); time.sleep(6); shot("resumed"); from PIL import ImageStat; check(sum(ImageStat.Stat(Image.open(sorted(glob.glob("check/*-resumed.png"))[0]).convert("L")).mean) > 40, "the picture is drawn again"); check(front(), "returns from the background")
