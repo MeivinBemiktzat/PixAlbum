@@ -8,10 +8,17 @@ def front(): return P in "".join(l for l in sh("dumpsys", "activity", "activitie
 def dump():
     sh("uiautomator", "dump", "/sdcard/ui.xml"); x = sh("cat", "/sdcard/ui.xml"); out = []
     for m in re.finditer(r"<node [^>]*>", x):
-        g = lambda k: (re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1]; g2 = lambda k: html.unescape(g(k)).replace("\u201c", '"').replace("\u201d", '"'); b = list(map(int, re.findall(r"\d+", g("bounds"))))
+        g = lambda k: (re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1]; g2 = lambda k: re.sub("[\u2066-\u2069\u200e\u200f\u202a-\u202e]", "", html.unescape(g(k))).replace("\u201c", '"').replace("\u201d", '"'); b = list(map(int, re.findall(r"\d+", g("bounds"))))
         if len(b) == 4: out.append((g2("text"), g2("content-desc"), g("enabled") == "true", (b[0] + b[2]) // 2, (b[1] + b[3]) // 2))
     return out
-def tap(x, y): sh("input", "tap", str(int(x)), str(int(y))); time.sleep(1.5)
+last = [None, 0]
+def tap(x, y):
+    # old file pickers miss some kinds of taps, so a repeated one is made in another way
+    x, y = int(x), int(y); last[1] = last[1] + 1 if last[0] == (x, y) else 0; last[0] = (x, y); k = last[1] % 3
+    if k == 0: sh("input", "tap", str(x), str(y))
+    elif k == 1: sh(f"input swipe {x} {y} {x} {y} 90")
+    else: sh(f"input tap {x} {y} & input tap {x} {y}; wait")
+    time.sleep(1.5)
 def find(*names):
     d = dump()
     for want in names:
@@ -47,9 +54,9 @@ for k in range(16):
     if front() and k > 1: break
     if click("Allow all", "While using the app") or (find("Photos and media") is None and click("Allow", "ALLOW")): time.sleep(2); continue
     if inside and click("Use this folder", "USE THIS FOLDER", "Select", "SELECT", "Allow access to \"Family\""): time.sleep(2); continue
-    if click("Family"): inside = True; continue
-    if click("DCIM"): continue
-    if k == 3: shot("picker")
+    if not inside and click("Family"): inside = True; continue
+    if not inside and click("DCIM"): continue
+    if k in (3, 9): shot("picker"); print([d[:2] for d in dump() if d[0] or d[1]])
     if click(model, "Internal storage", "SDCARD"): continue
     if not shown and click("More options"):
         shown = click("Show internal storage", "Show SD card", "Show advanced devices")
@@ -81,6 +88,6 @@ for k in range(14):
     time.sleep(2)
 time.sleep(45); shot("model"); print(sh("ps", "-A") if API > 25 else sh("ps")) if False else None
 check("llama-server" in (sh("ps", "-A") if API > 25 else sh("ps")), "the local AI engine runs")
-sh("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"); time.sleep(3); sh("am", "start", "-W", "-n", f"{P}/.PixActivity"); time.sleep(6); shot("resumed"); from PIL import ImageStat; check(sum(ImageStat.Stat(Image.open(sorted(glob.glob("check/*-resumed.png"))[0]).convert("L")).mean) > 40, "the picture is drawn again"); check(front(), "returns from the background")
+sh("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"); time.sleep(3); sh("am", "start", "-W", "-n", f"{P}/.PixActivity"); time.sleep(6); shot("resumed"); from PIL import ImageStat; check(max(Image.open(sorted(glob.glob("check/*-photos.png"))[0]).convert("L").crop((0, int(H * .1), W, int(H * .9))).getdata()) > 245, "nothing dims the window"); check(sum(ImageStat.Stat(Image.open(sorted(glob.glob("check/*-resumed.png"))[0]).convert("L")).mean) > 40, "the picture is drawn again"); check(front(), "returns from the background")
 log = sh("logcat", "-d", "-b", "crash"); check(P not in log, "no crashes"); print(log[-3000:] if P in log else "")
 print("failed:", bad) if bad else print("all checks passed"); sys.exit(bool(bad))

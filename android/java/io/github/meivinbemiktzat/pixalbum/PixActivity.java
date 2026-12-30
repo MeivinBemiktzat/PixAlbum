@@ -161,20 +161,21 @@ public class PixActivity extends SDLActivity {
             String n = clean(info(u).name); if (!n.toLowerCase(Locale.ROOT).endsWith(".pdf")) n += ".pdf"; String p = new File(d, n).getPath(); targets.put(p, u); return new String[]{p};
         } catch (RuntimeException e) { say("לא ניתן לפתוח את המיקום שנבחר"); return null; }
     }
-    /** Android 14 can leave the screen slightly dark after the permission window; asking for a dimming of zero clears it. */
-    private void undim() {
-        if (Build.VERSION.SDK_INT < 33) return; View v = getWindow().getDecorView();
-        v.postDelayed(() -> { Window w = getWindow(); w.setDimAmount(0); w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); v.postDelayed(() -> w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND), 300); }, 250);
+    /** Android 14 can leave the screen slightly dark after a system window closes; asking for a tiny dimming and ending it clears that. */
+    private boolean dimmed;
+    @Override protected void onResume() {
+        super.onResume(); if (!dimmed || Build.VERSION.SDK_INT < 33) return; dimmed = false; View v = getWindow().getDecorView();
+        v.postDelayed(() -> { Window w = getWindow(); w.setDimAmount(0.01f); w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND); v.postDelayed(() -> w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND), 500); }, 700);
     }
     private Object answer() { try { return answers.take(); } catch (InterruptedException e) { return NOTHING; } }
-    @Override protected void onActivityResult(int code, int result, Intent data) { if (code == ASK_FILES) { undim(); answers.add(result == Activity.RESULT_OK && data != null ? data : NOTHING); } else super.onActivityResult(code, result, data); }
+    @Override protected void onActivityResult(int code, int result, Intent data) { if (code == ASK_FILES) { dimmed = true; answers.add(result == Activity.RESULT_OK && data != null ? data : NOTHING); } else super.onActivityResult(code, result, data); }
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { if (code == ASK_RIGHTS) answers.add(NOTHING); else super.onRequestPermissionsResult(code, p, r); }
     /** With permission, pictures are used in place. Without it they are copied, so refusing is fine. */
     private void rights() {
         String p = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"; if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return;
         SharedPreferences s = getPreferences(MODE_PRIVATE); if (s.getBoolean("asked", false)) return; s.edit().putBoolean("asked", true).apply();
         answers.clear(); runOnUiThread(() -> requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{p, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"} : new String[]{p}, ASK_RIGHTS)); answer();
-        undim(); try { Thread.sleep(700); } catch (InterruptedException ignored) { }
+        try { Thread.sleep(400); } catch (InterruptedException ignored) { }
     }
 
     private static class Doc { String id, name = "", mime = ""; long size = -1, time; Uri uri; File to; }
