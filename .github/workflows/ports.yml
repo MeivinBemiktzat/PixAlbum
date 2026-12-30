@@ -75,6 +75,8 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
           brew list cmake >/dev/null 2>&1 || brew install cmake; brew list ninja >/dev/null 2>&1 || brew install ninja; python3 -m pip install --break-system-packages -q pillow
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget/*-apple-darwin\ntarget/mac/${{ matrix.arch }}/engine", key: "mac-${{ matrix.arch }}-${{ hashFiles('tools/mac.sh', 'Cargo.lock') }}" }
       - run: tools/mac.sh ${{ matrix.arch }}
       - name: Check the app from the disk image
         run: |
