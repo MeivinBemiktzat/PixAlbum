@@ -13,6 +13,27 @@ path = "src/main.rs"
 [dependencies]
 pxnn = { path = "crates/pxnn" }
 
+[target.'cfg(not(windows))'.dependencies]
+heic-decoder = "0.1.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "tiff", "bmp", "gif"] }
+jpeg-encoder = "0.7"
+libc = "0.2"
+png = "0.18"
+rustybuzz = "0.20"
+tiny-skia = "0.12"
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dependencies]
+ring = "0.17"
+sdl3-sys = { version = "0.7", default-features = false, features = ["build-from-source-static", "no-sdl-audio", "no-sdl-camera", "no-sdl-gpu", "no-sdl-haptic", "no-sdl-hidapi", "no-sdl-joystick", "no-sdl-power", "no-sdl-sensor", "no-sdl-tray"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+sdl3-sys = { version = "0.7", default-features = false }
+ureq = { version = "3", default-features = false }
+
 [target.'cfg(windows)'.dependencies]
 windows-core = "0.58"
 
@@ -36,3 +57,11 @@ strip = true
 
 [profile.release.package.pxnn]
 opt-level = 3
+
+# macOS, Linux and Android: speed matters more than size, and a broken picture file must not stop the program
+[profile.port]
+inherits = "release"
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+panic = "unwind"

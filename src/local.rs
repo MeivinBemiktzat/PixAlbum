@@ -1,16 +1,14 @@
 //! Runs the user's own GGUF model with the bundled llama.cpp server. Everything stays on this computer.
-use crate::engine::{b64, data_dir, exe_dir, request, Host};
+use crate::engine::{b64, data_dir, request, Host};
 use crate::json::J;
+pub use crate::os::sys::memory;
+use crate::os::sys::{engine, launch};
 use crate::{arr, gguf, obj};
-use std::os::windows::{io::AsRawHandle, process::CommandExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU32, AtomicU8, Ordering::*};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::JobObjects::*;
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 type Res<T> = Result<T, String>;
 
 /// A model file chosen by the user. `state`: 0 not checked, 1 works, 2 failed.
@@ -20,14 +18,11 @@ struct Srv { child: Child, port: u16, key: String, sig: String, ctx: usize, no: 
 static SRV: Mutex<Option<Srv>> = Mutex::new(None);
 static NO: AtomicU32 = AtomicU32::new(0);
 static STATE: AtomicU8 = AtomicU8::new(0);
-static JOB: Mutex<isize> = Mutex::new(0);
 const STOPPED: &str = "הפעולה בוטלה";
 
-pub fn engine() -> PathBuf { exe_dir().join("llm").join("llama-server.exe") }
 pub fn log_path() -> PathBuf { data_dir().join("local-ai.log") }
 /// True while the model file is being read into memory.
 pub fn loading() -> bool { STATE.load(Relaxed) == 1 }
-pub fn memory() -> u64 { let mut m = MEMORYSTATUSEX { dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() }; if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() { m.ullTotalPhys } else { 0 } }
 /// Stops the engine and frees the memory of the model.
 pub fn stop() { if let Ok(mut s) = SRV.lock() { if let Some(mut s) = s.take() { let _ = s.child.kill(); let _ = s.child.wait(); } } STATE.store(0, Relaxed) }
 
@@ -44,20 +39,14 @@ pub fn describe(p: &Path) -> Res<LModel> {
     Ok(LModel { path: p.to_string_lossy().into_owned(), mm, name: f.trim_end_matches(".gguf").trim_end_matches(".GGUF").into(), size, state: 0, note: String::new() })
 }
 
-/// The engine is tied to this program: Windows closes it whenever PixAlbum ends, even after a crash.
-fn tie(c: &Child) { unsafe {
-    let Ok(mut j) = JOB.lock() else { return }; if *j == 0 { if let Ok(h) = CreateJobObjectW(None, None) { let mut i = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default(); i.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; let _ = SetInformationJobObject(h, JobObjectExtendedLimitInformation, &i as *const _ as _, std::mem::size_of_val(&i) as u32); *j = h.0 as isize } }
-    if *j != 0 { let _ = AssignProcessToJobObject(HANDLE(*j as _), HANDLE(c.as_raw_handle())); }
-} }
 fn secret() -> String { use std::hash::{BuildHasher, Hasher}; (0..3).map(|_| format!("{:016x}", std::collections::hash_map::RandomState::new().build_hasher().finish())).collect() }
 fn spawn(m: &LModel, sig: &str, ctx: usize, gpu: bool) -> Res<u32> {
     let port = std::net::TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr()).map_err(|e| e.to_string())?.port(); let key = secret();
     let (o, e) = std::fs::File::create(log_path()).and_then(|f| Ok((f.try_clone()?, f))).map(|(a, b)| (Stdio::from(a), Stdio::from(b))).unwrap_or((Stdio::null(), Stdio::null()));
-    let mut c = Command::new(engine()); c.current_dir(exe_dir().join("llm")).env("LLAMA_API_KEY", &key).stdin(Stdio::null()).stdout(o).stderr(e);
+    let mut c = Command::new(engine()); c.current_dir(engine().parent().unwrap_or(Path::new("."))).env("LLAMA_API_KEY", &key).stdin(Stdio::null()).stdout(o).stderr(e);
     c.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--offline", "--no-ui", "-np", "1", "-c", &ctx.to_string(), "--reasoning", "off", "--sleep-idle-seconds", "600", "-m", &m.path]);
     if !m.mm.is_empty() { c.args(["--mmproj", &m.mm]); } if !gpu { c.args(["--device", "none", "--no-mmproj-offload"]); }
-    // no console window, and below normal priority so the program and the computer stay responsive
-    let child = c.creation_flags(0x0800_0000 | 0x4000).spawn().map_err(|e| format!("מנוע ה־AI המקומי לא הופעל ({e})"))?; tie(&child);
+    let child = launch(&mut c).map_err(|e| format!("מנוע ה־AI המקומי לא הופעל ({e})"))?;
     let no = NO.fetch_add(1, Relaxed) + 1; let mut s = SRV.lock().map_err(|e| e.to_string())?; if let Some(mut x) = s.replace(Srv { child, port, key, sig: sig.into(), ctx, no }) { let _ = x.child.kill(); } Ok(no)
 }
 /// None when the engine was replaced or stopped, Some(true) while it runs.

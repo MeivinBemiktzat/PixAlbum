@@ -1,4 +1,5 @@
 //! Window, message loop, dialogs and clipboard.
+use super::gfx::d2d;
 use crate::app::App;
 use crate::engine::*;
 use crate::gfx::*;
@@ -24,13 +25,18 @@ use windows::Win32::UI::Shell::Common::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+static HW: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+fn hwnd() -> HWND { HWND(HW.load(std::sync::atomic::Ordering::Relaxed) as _) }
+/// Makes the window draw again; called from background threads.
+pub fn wake() { unsafe { let _ = PostMessageW(hwnd(), WM_APP, WPARAM(0), LPARAM(0)); } }
+
 struct Host { app: App, hrt: ID2D1HwndRenderTarget, f: ID2D1Factory, last: std::time::Instant, live: bool }
 thread_local! { static INP: RefCell<Input> = RefCell::new(Input::default()); static DIRTY: Cell<bool> = const { Cell::new(true) }; static CUR: Cell<u8> = const { Cell::new(0) }; static DPI: Cell<f32> = const { Cell::new(96.) }; static HOST: Cell<*mut Host> = const { Cell::new(std::ptr::null_mut()) }; static BUSY: Cell<bool> = const { Cell::new(false) }; static TRACK: Cell<bool> = const { Cell::new(false) }; }
 
 fn mk_rt(f: &ID2D1Factory, h: HWND, dpi: f32) -> Result<ID2D1HwndRenderTarget> { unsafe { let mut q = RECT::default(); GetClientRect(h, &mut q)?; f.CreateHwndRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES { r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT, pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE }, dpiX: dpi, dpiY: dpi, usage: D2D1_RENDER_TARGET_USAGE_NONE, minLevel: D2D1_FEATURE_LEVEL_DEFAULT }, &D2D1_HWND_RENDER_TARGET_PROPERTIES { hwnd: h, pixelSize: D2D_SIZE_U { width: (q.right as u32).max(8), height: (q.bottom as u32).max(8) }, presentOptions: D2D1_PRESENT_OPTIONS_NONE }) } }
 impl Host {
     fn render(&mut self) { unsafe {
-        let h = self.app.hwnd; if IsIconic(h).as_bool() { self.live = false; return; } let mut q = RECT::default(); let _ = GetClientRect(h, &mut q); let dpi = DPI.get(); let s = self.hrt.GetPixelSize(); let (w, hh) = ((q.right as u32).max(8), (q.bottom as u32).max(8)); if s.width != w || s.height != hh { let _ = self.hrt.Resize(&D2D_SIZE_U { width: w, height: hh }); }
+        let h = hwnd(); if IsIconic(h).as_bool() { self.live = false; return; } let mut q = RECT::default(); let _ = GetClientRect(h, &mut q); let dpi = DPI.get(); let s = self.hrt.GetPixelSize(); let (w, hh) = ((q.right as u32).max(8), (q.bottom as u32).max(8)); if s.width != w || s.height != hh { let _ = self.hrt.Resize(&D2D_SIZE_U { width: w, height: hh }); }
         self.hrt.SetDpi(dpi, dpi); self.app.scale = dpi / 96.; self.app.ui.i = INP.with(|i| { let mut i = i.borrow_mut(); let c = i.clone(); i.clear(); c }); let dt = self.last.elapsed().as_secs_f32(); self.last = std::time::Instant::now(); let dt = if self.live { dt } else { 0.016 };
         self.hrt.BeginDraw(); self.app.ui.g.set(ID); self.live = self.app.frame(w as f32 * 96. / dpi, hh as f32 * 96. / dpi, dt); CUR.set(self.app.ui.cursor); set_cursor();
         if self.hrt.EndDraw(None, None).is_err() { if let Ok(n) = mk_rt(&self.f, h, dpi) { self.hrt = n; if let Ok(b) = self.hrt.cast() { let _ = self.app.ui.g.retarget(b); } self.app.cache.clear(); self.live = true } }
@@ -73,7 +79,7 @@ fn go(args: Vec<String>) -> Result<()> { unsafe {
     let k = GetDpiForSystem().max(96) as f32 / 96.; DPI.set(k * 96.); let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)); let (w, h) = (((1400. * k) as i32).min(sw * 95 / 100), ((880. * k) as i32).min(sh * 92 / 100));
     let hw = CreateWindowExW(WS_EX_ACCEPTFILES, cls, w!("פיקסאלבום"), WS_OVERLAPPEDWINDOW, (sw - w) / 2, (sh - h) / 2 - (10. * k) as i32, w, h, None, None, hi, None)?; let d = GetDpiForWindow(hw); if d > 0 { DPI.set(d as f32) }
     for (a, v) in [(DWMWA_CAPTION_COLOR, 0x5c2733u32), (DWMWA_TEXT_COLOR, 0xffffff), (DWMWA_USE_IMMERSIVE_DARK_MODE, 1)] { let _ = DwmSetWindowAttribute(hw, a, &v as *const _ as _, 4); }
-    let f = d2d()?; let hrt = mk_rt(&f, hw, DPI.get())?; let (dl, ds) = load_decor(); let g = Gfx::new(f.clone(), hrt.cast()?, &assets(), ds.clone())?; let mut ui = Ui::new(g); ui.clipboard = Some(clipboard); let app = App::new(ui, hw, dl, ds, DPI.get() / 96.);
+    let f = d2d()?; let hrt = mk_rt(&f, hw, DPI.get())?; let (dl, ds) = load_decor(); let g = Gfx::new(f.clone(), hrt.cast()?, &assets(), ds.clone())?; let mut ui = Ui::new(g); ui.clipboard = Some(clipboard); HW.store(hw.0 as isize, std::sync::atomic::Ordering::Relaxed); let app = App::new(ui, dl, ds, DPI.get() / 96.);
     let host = Box::into_raw(Box::new(Host { app, hrt, f, last: std::time::Instant::now(), live: true })); HOST.set(host); if !args.is_empty() { INP.with(|i| i.borrow_mut().drops = args) } let _ = ShowWindow(hw, if sw as f32 / k < 1480. { SW_SHOWMAXIMIZED } else { SW_SHOW }); SetTimer(hw, 1, 400, None);
     let mut m = MSG::default();
     'o: loop {
@@ -86,7 +92,7 @@ fn go(args: Vec<String>) -> Result<()> { unsafe {
 
 // ---------------------------------------------------------------- shell helpers
 /// kind: 0 folders, 1 pictures, 2 save as PDF (the title is the suggested name), 3 AI model. Must run on its own thread.
-pub fn pick(h: HWND, kind: u8, title: &str) -> Option<Vec<PathBuf>> { unsafe {
+pub fn pick(kind: u8, title: &str) -> Option<Vec<PathBuf>> { unsafe { let h = hwnd();
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); if kind == 2 { return save(h, title).map(|p| vec![p]); }
     let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?; let o = d.GetOptions().ok()?; d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | if kind == 0 { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?; let _ = d.SetTitle(&HSTRING::from(title));
     if kind == 1 { let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("תמונות"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.heic;*.heif;*.tif;*.tiff;*.bmp;*.gif") }]); } if kind == 3 { let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("מודל AI (GGUF)"), pszSpec: w!("*.gguf") }]); } d.Show(h).ok()?; let r = d.GetResults().ok()?; let mut v = vec![]; for i in 0..r.GetCount().ok()? { if let Ok(p) = r.GetItemAt(i).and_then(|x| x.GetDisplayName(SIGDN_FILESYSPATH)) { v.push(PathBuf::from(p.to_string().unwrap_or_default())); CoTaskMemFree(Some(p.0 as _)) } } if v.is_empty() { None } else { Some(v) }

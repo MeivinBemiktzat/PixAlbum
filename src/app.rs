@@ -12,19 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering::*;
 use std::sync::mpsc::*;
 use std::sync::{Arc, Condvar, Mutex};
-use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
-use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum K { Ph(String, u8, u16, u8), St(String, u16), Bg(u8, [u32; 3], u32, Option<(String, u8)>, u32, u32, u16) }
 pub enum Msg { Pix(K, Option<Pix>), Scanned(u32, Vec<PathBuf>), Photo(u32, usize, Box<Photo>), Done(u32), Models(u32, bool, std::result::Result<Vec<GModel>, String>), Probe(u32, String, (u8, String)), LTest(String, std::result::Result<(f32, f32), String>), Spec(u32, std::result::Result<String, String>), Ops(u32, std::result::Result<String, String>), Caption(u32, std::result::Result<String, String>), Exported(std::result::Result<PathBuf, String>), Picked(u8, Option<Vec<PathBuf>>) }
 #[derive(Clone)]
-pub struct Tx(pub Sender<Msg>, isize);
-impl Tx { pub fn send(&self, m: Msg) { let _ = self.0.send(m); unsafe { let _ = PostMessageW(HWND(self.1 as _), WM_APP, WPARAM(0), LPARAM(0)); } } }
-unsafe impl Sync for Tx {}
+pub struct Tx(pub Sender<Msg>);
+impl Tx { pub fn send(&self, m: Msg) { let _ = self.0.send(m); crate::os::win::wake() } }
 
-struct Ent { b: Option<ID2D1Bitmap>, used: u64, bytes: usize }
+struct Ent { b: Option<Bmp>, used: u64, bytes: usize }
 type Queue = Arc<(Mutex<Vec<K>>, Condvar)>;
 pub struct Cache { m: HashMap<K, Ent>, pend: HashSet<K>, q: Queue, tick: u64, bytes: usize }
 const LEVELS: [u16; 5] = [220, 520, 1100, 2000, 3400];
@@ -37,16 +33,16 @@ impl Cache {
     fn put(&mut self, g: &Gfx, k: K, p: Option<Pix>) { self.pend.remove(&k); let bytes = p.as_ref().map(|p| p.d.len()).unwrap_or(0); let b = p.and_then(|p| g.bitmap(&p)); self.bytes += bytes; if let Some(o) = self.m.insert(k, Ent { b, used: self.tick, bytes }) { self.bytes -= o.bytes } }
     fn trim(&mut self) { self.tick += 1; if self.bytes < 700_000_000 { return; } let mut v: Vec<(u64, K, usize)> = self.m.iter().map(|(k, e)| (e.used, k.clone(), e.bytes)).collect(); v.sort_by_key(|x| x.0); for (u, k, b) in v { if self.bytes < 480_000_000 || u + 3 > self.tick { break; } self.m.remove(&k); self.bytes -= b } }
     pub fn clear(&mut self) { self.m.clear(); self.bytes = 0 }
-    fn get(&mut self, k: K) -> Option<ID2D1Bitmap> { let t = self.tick; if let Some(e) = self.m.get_mut(&k) { e.used = t; return e.b.clone(); } if self.pend.insert(k.clone()) { let mut q = self.q.0.lock().unwrap(); q.push(k); if q.len() > 260 { let old = q.remove(0); drop(q); self.pend.remove(&old); } else { drop(q) } self.q.1.notify_one(); } None }
-    fn peek(&mut self, k: &K) -> Option<ID2D1Bitmap> { let t = self.tick; self.m.get_mut(k).and_then(|e| { e.used = t; e.b.clone() }) }
-    pub fn photo(&mut self, path: &str, o: u8, a: f32, need: f32, f: u8) -> Option<ID2D1Bitmap> { let need = need * a.max(1. / a).min(2.2); let i = LEVELS.iter().position(|l| *l as f32 >= need * 0.82).unwrap_or(LEVELS.len() - 1); let k = |l: u16| K::Ph(path.into(), o, l, f); if let Some(b) = self.get(k(LEVELS[i])) { return Some(b); } for j in (0..i).rev().chain(i + 1..LEVELS.len()) { if let Some(b) = self.peek(&k(LEVELS[j])) { return Some(b); } } if i > 0 { self.get(k(LEVELS[0])); } None }
-    pub fn sticker(&mut self, a: &str, px: f32) -> Option<ID2D1Bitmap> { let l = if px <= 110. { 110 } else if px <= 260. { 260 } else { 700 }; self.get(K::St(a.into(), l)).or_else(|| self.peek(&K::St(a.into(), 260))).or_else(|| self.peek(&K::St(a.into(), 110))) }
-    pub fn bg(&mut self, pr: &Project, b: &Bg, w: f32, h: f32, ppm: f32) -> Option<ID2D1Bitmap> { let px = w.max(h) * ppm; let ph = if b.photo >= 0 { pr.photos.get(b.photo as usize).map(|p| (p.path.clone(), p.orient)) } else { None }; let k = |l| K::Bg(b.kind, b.c, b.seed, ph.clone(), (w * 10.) as u32, (h * 10.) as u32, l); let l = if px <= 260. { 260 } else if px <= 1000. { 1000 } else { 1900 }; if let Some(x) = self.get(k(l)) { return Some(x); } for q in [1000, 1900, 260] { if let Some(x) = self.peek(&k(q)) { return Some(x); } } None }
+    fn get(&mut self, k: K) -> Option<Bmp> { let t = self.tick; if let Some(e) = self.m.get_mut(&k) { e.used = t; return e.b.clone(); } if self.pend.insert(k.clone()) { let mut q = self.q.0.lock().unwrap(); q.push(k); if q.len() > 260 { let old = q.remove(0); drop(q); self.pend.remove(&old); } else { drop(q) } self.q.1.notify_one(); } None }
+    fn peek(&mut self, k: &K) -> Option<Bmp> { let t = self.tick; self.m.get_mut(k).and_then(|e| { e.used = t; e.b.clone() }) }
+    pub fn photo(&mut self, path: &str, o: u8, a: f32, need: f32, f: u8) -> Option<Bmp> { let need = need * a.max(1. / a).min(2.2); let i = LEVELS.iter().position(|l| *l as f32 >= need * 0.82).unwrap_or(LEVELS.len() - 1); let k = |l: u16| K::Ph(path.into(), o, l, f); if let Some(b) = self.get(k(LEVELS[i])) { return Some(b); } for j in (0..i).rev().chain(i + 1..LEVELS.len()) { if let Some(b) = self.peek(&k(LEVELS[j])) { return Some(b); } } if i > 0 { self.get(k(LEVELS[0])); } None }
+    pub fn sticker(&mut self, a: &str, px: f32) -> Option<Bmp> { let l = if px <= 110. { 110 } else if px <= 260. { 260 } else { 700 }; self.get(K::St(a.into(), l)).or_else(|| self.peek(&K::St(a.into(), 260))).or_else(|| self.peek(&K::St(a.into(), 110))) }
+    pub fn bg(&mut self, pr: &Project, b: &Bg, w: f32, h: f32, ppm: f32) -> Option<Bmp> { let px = w.max(h) * ppm; let ph = if b.photo >= 0 { pr.photos.get(b.photo as usize).map(|p| (p.path.clone(), p.orient)) } else { None }; let k = |l| K::Bg(b.kind, b.c, b.seed, ph.clone(), (w * 10.) as u32, (h * 10.) as u32, l); let l = if px <= 260. { 260 } else if px <= 1000. { 1000 } else { 1900 }; if let Some(x) = self.get(k(l)) { return Some(x); } for q in [1000, 1900, 260] { if let Some(x) = self.peek(&k(q)) { return Some(x); } } None }
 }
 /// Draws an album page scaled into `q`.
 pub fn draw_page(g: &mut Gfx, c: &mut Cache, pr: &Project, pg: &Page, w: f32, h: f32, q: R, scale: f32, clip: bool) {
     let k = q.w / w; if clip { g.push(q) } let c = std::cell::RefCell::new(c);
-    g.with(windows::Foundation::Numerics::Matrix3x2 { M11: k, M12: 0., M21: 0., M22: k, M31: q.x, M32: q.y }, |g| {
+    g.with(sct(k, k, q.x, q.y), |g| {
         let mut ph = |_: &mut Gfx, i: i32, n: f32, f: u8| pr.photos.get(i as usize).and_then(|p| c.borrow_mut().photo(&p.path, p.orient, p.aspect(), n, f)); let mut st = |_: &mut Gfx, a: &str, px: f32| c.borrow_mut().sticker(a, px); let mut bg = |_: &mut Gfx, b: &Bg, w: f32, h: f32, p: f32| c.borrow_mut().bg(pr, b, w, h, p);
         g.page(pg, w, h, k * scale, 0., &mut Images { photo: &mut ph, sticker: &mut st, bg: &mut bg }, None) }); if clip { g.pop() }
 }
@@ -61,15 +57,15 @@ pub struct Settings { pub key: String, pub model: String, pub models: Vec<GModel
 pub struct Info { pub id: String, pub name: String, pub count: usize, pub pages: usize, pub modified: i64, pub cover: String, pub orient: u8 }
 
 pub struct App {
-    pub ui: Ui, pub hwnd: HWND, pub cache: Cache, pub tx: Tx, rx: Receiver<Msg>, pub pr: Project, pub open: bool, pub scr: Scr, pub st: Settings, pub list: Vec<Info>, pub modal: Modal, pub acts: Vec<Act>, pub scale: f32,
+    pub ui: Ui, pub cache: Cache, pub tx: Tx, rx: Receiver<Msg>, pub pr: Project, pub open: bool, pub scr: Scr, pub st: Settings, pub list: Vec<Info>, pub modal: Modal, pub acts: Vec<Act>, pub scale: f32,
     pub gen: u32, pub ana: Option<Arc<Prog>>, ana_t: f64, scanning: bool, nets: Option<Arc<face::Models>>, dirty: bool, dirty_ph: bool, save_t: f64, pub decor: DecorSrc, pub decor_list: Vec<(String, String)>, pub stickers: Vec<(String, Vec<String>)>,
     pub ph: crate::scr_photos::PhState, pub pe: crate::scr_people::PeState, pub cr: crate::scr_create::CrState, pub ed: crate::scr_editor::EdState, pub ex: crate::scr_create::ExState, pub undo: Vec<Album>, pub redo: Vec<Album>, pub undo_tag: u64, key_busy: bool, show_key: bool, fade: f32, picking: bool, mt: u32, probing: Vec<String>, models_all: bool, models_err: String, set_h: f32, pub ltest: String, pub lvis: String, pub ai_t: f64,
 }
 impl App {
-    pub fn new(ui: Ui, hwnd: HWND, decor_list: Vec<(String, String)>, decor: DecorSrc, scale: f32) -> App {
-        let (a, rx) = channel(); let tx = Tx(a, hwnd.0 as isize); let cache = Cache::new(&tx); let mut s = Settings::default();
+    pub fn new(ui: Ui, decor_list: Vec<(String, String)>, decor: DecorSrc, scale: f32) -> App {
+        let (a, rx) = channel(); let tx = Tx(a); let cache = Cache::new(&tx); let mut s = Settings::default();
         if let Some(j) = std::fs::read_to_string(data_dir().join("settings.json")).ok().and_then(|t| J::parse(&t)) { s.key = protect(j.get("key").s(), true).unwrap_or_default(); s.model = j.get("model").string(); s.models = j.get("models").arr().iter().filter(|x| !x.get("id").s().is_empty()).map(|x| GModel { id: x.get("id").string(), name: x.get("name").string(), state: x.get("state").i(0) as u8, note: x.get("note").string(), t: x.get("t").i(0), fresh: x.get("fresh").b(false) }).collect(); s.models_t = j.get("models_t").i(0); s.dark = j.get("dark").b(false); s.consent_text = j.get("consent_text").b(false); s.consent_img = j.get("consent_img").b(false); s.seen = j.get("seen").b(false); s.local = j.get("local").b(false); s.lmodel = j.get("lmodel").string(); s.nogpu = j.get("nogpu").b(false); s.lmodels = j.get("lmodels").arr().iter().map(|x| LModel { path: x.get("path").string(), mm: x.get("mm").string(), name: x.get("name").string(), size: x.get("size").num().unwrap_or(0.) as u64, state: x.get("state").i(0) as u8, note: x.get("note").string() }).collect(); if !s.key.is_empty() && !s.models.is_empty() { s.key_ok = Some(true) } }
-        let mut v = App { ui, hwnd, cache, tx, rx, pr: Project::default(), open: false, scr: Scr::Home, st: s, list: vec![], modal: Modal::None, acts: vec![], scale, gen: 0, ana: None, ana_t: 0., scanning: false, nets: None, dirty: false, dirty_ph: false, save_t: 0., decor, decor_list, stickers: vec![], ph: Default::default(), pe: Default::default(), cr: Default::default(), ed: Default::default(), ex: Default::default(), undo: vec![], redo: vec![], undo_tag: 0, key_busy: false, show_key: false, fade: 0., picking: false, mt: 0, probing: vec![], models_all: false, models_err: String::new(), set_h: 0., ltest: String::new(), lvis: String::new(), ai_t: 0. };
+        let mut v = App { ui, cache, tx, rx, pr: Project::default(), open: false, scr: Scr::Home, st: s, list: vec![], modal: Modal::None, acts: vec![], scale, gen: 0, ana: None, ana_t: 0., scanning: false, nets: None, dirty: false, dirty_ph: false, save_t: 0., decor, decor_list, stickers: vec![], ph: Default::default(), pe: Default::default(), cr: Default::default(), ed: Default::default(), ex: Default::default(), undo: vec![], redo: vec![], undo_tag: 0, key_busy: false, show_key: false, fade: 0., picking: false, mt: 0, probing: vec![], models_all: false, models_err: String::new(), set_h: 0., ltest: String::new(), lvis: String::new(), ai_t: 0. };
         v.apply_theme(); v.load_stickers(); v.refresh_list(); v.load_models(true); v
     }
     fn apply_theme(&mut self) { self.ui.p = if self.st.dark { DARK } else { LIGHT } }
@@ -153,11 +149,11 @@ impl App {
     pub fn run_acts(&mut self) { for a in std::mem::take(&mut self.acts) { match a {
         Act::NewProject => self.modal = Modal::New { name: String::new() },
         Act::AddFolder => self.pick(0, 0, "בחירת תיקיית תמונות".into()), Act::AddFiles => self.pick(1, 1, "בחירת תמונות".into()), Act::ImportStickers => self.pick(2, 1, "בחירת מדבקות".into()),
-        Act::ExportPath => self.pick_export(), Act::OpenPath(p) => crate::win::reveal(&p), Act::Url(u) => crate::win::open(u), Act::BuildAi => self.build_ai(), Act::AiPage(all) => self.ai_page(all), Act::Caption(p, i) => self.ai_caption(p, i),
+        Act::ExportPath => self.pick_export(), Act::OpenPath(p) => crate::os::win::reveal(&p), Act::Url(u) => crate::os::win::open(u), Act::BuildAi => self.build_ai(), Act::AiPage(all) => self.ai_page(all), Act::Caption(p, i) => self.ai_caption(p, i),
         Act::DeleteProject(d) => { if !d.is_empty() && !d.contains(['/', '\\', '.']) { if self.open && self.pr.id == d { self.dirty = false; self.dirty_ph = false; self.reset() } let _ = std::fs::remove_dir_all(data_dir().join("projects").join(&d)); self.refresh_list(); self.ui.toast("הפרויקט נמחק. התמונות המקוריות נשארו במקומן", false) } }
     } } }
     /// Opens a system dialog on its own thread, so the window keeps painting.
-    pub fn pick(&mut self, why: u8, kind: u8, title: String) { if self.picking { return; } self.picking = true; let (h, tx) = (self.hwnd.0 as isize, self.tx.clone()); std::thread::spawn(move || tx.send(Msg::Picked(why, crate::win::pick(HWND(h as _), kind, &title)))); }
+    pub fn pick(&mut self, why: u8, kind: u8, title: String) { if self.picking { return; } self.picking = true; let tx = self.tx.clone(); std::thread::spawn(move || tx.send(Msg::Picked(why, crate::os::win::pick(kind, &title)))); }
     fn picked(&mut self, why: u8, v: Vec<PathBuf>) { match why {
         0 => { for d in v { let s = d.to_string_lossy().into_owned(); if !self.pr.folders.contains(&s) { self.pr.folders.push(s) } } self.touch(); self.rescan() }
         1 => { let n = self.add_files(v, false); self.ph.dirty = true; self.touch_photos(); self.ui.toast(format!("נוספו {n} תמונות"), false); self.start_analysis() }
@@ -241,6 +237,8 @@ impl App {
         } }
         if !close && matches!(self.modal, Modal::None) { self.modal = m } else if close { self.ui.focus = 0 }
     }
+    #[cfg(not(windows))]
+    pub fn app_save(&mut self) { self.save(); self.save_settings() }
     pub fn shutdown(&mut self) { self.stop_analysis(); self.save(); self.save_settings() }
 }
 fn strip(s: &str) -> &str { let s = s.trim(); let s = s.strip_prefix("```json").or(s.strip_prefix("```")).unwrap_or(s); s.strip_suffix("```").unwrap_or(s).trim() }

@@ -7,17 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
 use std::sync::Arc;
-use windows::core::*;
-use windows::Win32::Graphics::Direct2D::Common::*;
-use windows::Win32::Graphics::Direct2D::*;
-use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::Imaging::*;
-use windows::Win32::Networking::WinHttp::*;
-use windows::Win32::Security::Cryptography::*;
 
-pub fn exe_dir() -> PathBuf { std::env::current_exe().ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default() }
-pub fn assets() -> PathBuf { exe_dir().join("assets") }
-pub fn data_dir() -> PathBuf { let d = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(exe_dir).join("PixAlbum"); let _ = std::fs::create_dir_all(d.join("projects")); let _ = std::fs::create_dir_all(d.join("stickers")); d }
+pub use crate::os::sys::{assets, protect, request};
+pub fn data_dir() -> PathBuf { let d = crate::os::sys::user_dir(); let _ = std::fs::create_dir_all(d.join("projects")); let _ = std::fs::create_dir_all(d.join("stickers")); d }
 pub fn now() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0) }
 pub fn write_safe(p: &Path, d: &[u8]) -> std::io::Result<()> { let t = p.with_extension("tmp"); std::fs::write(&t, d)?; std::fs::rename(&t, p) }
 pub type DecorSrc = Arc<HashMap<String, [String; 3]>>;
@@ -47,17 +39,14 @@ impl Prog { pub fn new(n: usize) -> Arc<Prog> { Arc::new(Prog { done: 0.into(), 
 pub struct ExportOpt { pub dpi: f32, pub bleed: f32, pub marks: bool, pub spreads: bool, pub fmt: u8, /// 0 pdf, 1 jpg, 2 png
     pub from: usize, pub to: usize, pub out: PathBuf, pub quality: f32 }
 /// Renders one page (trim + bleed) to pixels. Uses its own software target, independent of the screen.
-pub fn render_page(p: &Project, w: f32, h: f32, pg: &Page, dpi: f32, bleed: f32, decor: DecorSrc) -> Result<Pix> { unsafe {
-    let ppm = dpi / 25.4; let (pw, ph) = (((w + 2. * bleed) * ppm).round() as u32, ((h + 2. * bleed) * ppm).round() as u32); let f = load::wic()?; let bmp = f.CreateBitmap(pw, ph, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?; let d = d2d()?;
-    let rt: ID2D1RenderTarget = d.CreateWicBitmapRenderTarget(&bmp, &D2D1_RENDER_TARGET_PROPERTIES { r#type: D2D1_RENDER_TARGET_TYPE_DEFAULT, pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED }, dpiX: 96., dpiY: 96., usage: D2D1_RENDER_TARGET_USAGE_NONE, minLevel: D2D1_FEATURE_LEVEL_DEFAULT })?;
-    let mut g = Gfx::new(d, rt, &assets(), decor)?; g.rt.BeginDraw(); g.rt.Clear(Some(&cf(0xffffffff)));
-    let (sx, sy) = (pw as f32 / (w + 2. * bleed), ph as f32 / (h + 2. * bleed)); g.set(windows::Foundation::Numerics::Matrix3x2 { M11: sx, M12: 0., M21: 0., M22: sy, M31: bleed * sx, M32: bleed * sy });
+pub fn render_page(p: &Project, w: f32, h: f32, pg: &Page, dpi: f32, bleed: f32, decor: DecorSrc) -> Result<Pix, String> {
+    let ppm = dpi / 25.4; let (pw, ph) = (((w + 2. * bleed) * ppm).round() as u32, ((h + 2. * bleed) * ppm).round() as u32); let mut g = Gfx::offscreen(pw, ph, &assets(), decor)?;
+    let (sx, sy) = (pw as f32 / (w + 2. * bleed), ph as f32 / (h + 2. * bleed)); g.set(sct(sx, sy, bleed * sx, bleed * sy));
     let mut photo = |g: &mut Gfx, i: i32, need: f32, fi: u8| { let q = p.photos.get(i as usize)?; let a = q.aspect(); let long = need * a.max(1. / a) * 1.02; let mut x = load::decode(Path::new(&q.path), q.orient, (long as u32).clamp(64, 9000)).ok()?; load::filter(&mut x, fi); g.bitmap(&x) };
     let mut st = |g: &mut Gfx, a: &str, px: f32| load::sticker(&sticker_path(a), (px as u32).clamp(32, 2400)).ok().and_then(|x| g.bitmap(&x));
     let mut bg = |g: &mut Gfx, b: &Bg, w: f32, h: f32, _: f32| { let ph_ = p.photos.get(b.photo.max(0) as usize).map(|q| (Path::new(&q.path), q.orient)); g.bitmap(&load::background(b, w, h, bleed, pw, ph, if b.photo >= 0 { ph_ } else { None })) };
-    g.page(pg, w, h, ppm, bleed, &mut Images { photo: &mut photo, sticker: &mut st, bg: &mut bg }, None); g.rt.EndDraw(None, None)?;
-    let mut o = vec![0u8; pw as usize * ph as usize * 4]; bmp.CopyPixels(std::ptr::null(), pw * 4, &mut o)?; Ok(Pix { w: pw, h: ph, d: o })
-} }
+    g.page(pg, w, h, ppm, bleed, &mut Images { photo: &mut photo, sticker: &mut st, bg: &mut bg }, None); g.finish()
+}
 fn blank(w: u32, h: u32) -> Pix { Pix { w, h, d: vec![255; (w * h * 4) as usize] } }
 /// Right-to-left binding: the lower page number is on the right side.
 fn join(right: &Pix, left: &Pix) -> Pix { let (w, h) = (left.w + right.w, right.h); let mut d = Vec::with_capacity((w * h * 4) as usize); for y in 0..h as usize { for p in [left, right] { let r = p.w as usize * 4; d.extend_from_slice(&p.d[y * r..(y + 1) * r]) } } Pix { w, h, d } }
@@ -67,13 +56,13 @@ pub fn export(p: &Project, o: &ExportOpt, pr: &Prog, decor: DecorSrc) -> std::re
     let sheets: Vec<(usize, Option<usize>)> = if o.spreads { let mut v = vec![]; let mut i = from; if i == 0 { v.push((0, None)); i = 1 } while i < to { v.push((i, if i + 1 < to { Some(i + 1) } else { None })); i += 2 } v } else { (from..to).map(|i| (i, None)).collect() };
     pr.total.store(sheets.len(), Relaxed); let err = |e: std::io::Error| match e.raw_os_error() { Some(32) | Some(33) => "הקובץ פתוח בתוכנה אחרת. סגרו אותו ונסו שוב".to_string(), Some(112) => "אין די מקום בכונן".into(), Some(5) => "אין הרשאת כתיבה למיקום שנבחר".into(), _ => format!("שגיאת כתיבה: {e}") };
     let tmp = o.out.with_extension("part"); let mut doc = if o.fmt == 0 { Some(pdf::Pdf::new(std::io::BufWriter::new(std::fs::File::create(&tmp).map_err(err)?), &a.title).map_err(err)?) } else { std::fs::create_dir_all(&o.out).map_err(err)?; None };
-    let one = |i: usize, bleed: f32| render_page(p, a.w, a.h, &a.pages[i], o.dpi, bleed, decor.clone()).map_err(|e| format!("עיבוד עמוד {} נכשל: {}", i + 1, e.message()));
+    let one = |i: usize, bleed: f32| render_page(p, a.w, a.h, &a.pages[i], o.dpi, bleed, decor.clone()).map_err(|e| format!("עיבוד עמוד {} נכשל: {e}", i + 1));
     // pages are rendered two at a time, written in order
     for ch in sheets.chunks(2) {
         if pr.stop.load(Relaxed) { drop(doc); let _ = std::fs::remove_file(&tmp); return Err("הייצוא בוטל".into()); }
         let done: Vec<std::result::Result<(Vec<u8>, u32, u32, f32, f32), String>> = std::thread::scope(|s| { let hs: Vec<_> = ch.iter().map(|&(x, y)| { let one = &one; s.spawn(move || { let pair = o.spreads && x > 0; let b = if pair { 0. } else { o.bleed };
             let mut im = one(x, b)?; let mut w = a.w; if pair { let l = match y { Some(y) => one(y, 0.)?, None => blank(im.w, im.h) }; im = join(&im, &l); w *= 2. }
-            let j = load::encode(&im, o.fmt == 2, o.quality, o.dpi as f64).map_err(|e| format!("קידוד התמונה נכשל: {}", e.message()))?; let r = Ok((j, im.w, im.h, w, b)); pr.done.fetch_add(1, Relaxed); r }) }).collect(); hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("שגיאה פנימית".into()))).collect() });
+            let j = load::encode(&im, o.fmt == 2, o.quality, o.dpi as f64).map_err(|e| format!("קידוד התמונה נכשל: {e}"))?; let r = Ok((j, im.w, im.h, w, b)); pr.done.fetch_add(1, Relaxed); r }) }).collect(); hs.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("שגיאה פנימית".into()))).collect() });
         for (k, d) in done.into_iter().enumerate() { let (j, pw, ph, w, b) = d.inspect_err(|_| { let _ = std::fs::remove_file(&tmp); })?; match &mut doc { Some(q) => q.page(&j, pw, ph, w, a.h, b, o.marks).map_err(err)?, None => { let (x, y) = ch[k]; let n = match y { Some(y) => format!("עמודים {:03}-{:03}", x + 1, y + 1), None => format!("עמוד {:03}", x + 1) }; std::fs::write(o.out.join(format!("{n}.{}", if o.fmt == 2 { "png" } else { "jpg" })), j).map_err(err)? } } }
     }
     if let Some(q) = doc { q.finish().map_err(err)?; let _ = std::fs::remove_file(&o.out); std::fs::rename(&tmp, &o.out).map_err(err)? } Ok(o.out.clone())
@@ -83,19 +72,6 @@ pub fn export(p: &Project, o: &ExportOpt, pr: &Prog, decor: DecorSrc) -> std::re
 /// Where a request goes: Google (key), or the model server on this computer (port, key).
 pub enum Host<'a> { Google(&'a str), Local(u16, &'a str) }
 fn http(method: &str, path: &str, key: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { request(&Host::Google(key), method, path, body) }
-/// Sends one HTTP request. Returns (status, body).
-pub fn request(host: &Host, method: &str, path: &str, body: Option<&str>) -> std::result::Result<(u32, String), String> { unsafe {
-    let (name, port, local, hd) = match host { Host::Google(k) => (w!("generativelanguage.googleapis.com"), INTERNET_DEFAULT_HTTPS_PORT, false, format!("x-goog-api-key: {}", k.chars().filter(|c| c.is_ascii_graphic()).collect::<String>())), Host::Local(p, k) => (w!("127.0.0.1"), *p, true, format!("Authorization: Bearer {k}")) };
-    struct H(*mut core::ffi::c_void); impl Drop for H { fn drop(&mut self) { if !self.0.is_null() { unsafe { let _ = WinHttpCloseHandle(self.0); } } } }
-    let net = |e: u32| -> String { match e { 12002 => "פג הזמן בהמתנה לתשובה מ־Google".into(), 12007 | 12029 => "אין חיבור לשרתי Google. בדקו את האינטרנט, חומת האש או הסינון".into(), 12175 | 12157 => "החיבור המאובטח נכשל. ייתכן שסינון האינטרנט חוסם את השירות".into(), _ => format!("שגיאת תקשורת ({e})") } };
-    let s = H(WinHttpOpen(w!("PixAlbum"), if local { WINHTTP_ACCESS_TYPE_NO_PROXY } else { WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY }, PCWSTR::null(), PCWSTR::null(), 0)); if s.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); } let _ = WinHttpSetTimeouts(s.0, 10000, 15000, 30000, if local { 3_600_000 } else { 120000 });
-    let c = H(WinHttpConnect(s.0, name, port, 0)); if c.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
-    let r = H(WinHttpOpenRequest(c.0, &HSTRING::from(method), &HSTRING::from(path), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), if local { WINHTTP_OPEN_REQUEST_FLAGS(0) } else { WINHTTP_FLAG_SECURE })); if r.0.is_null() { return Err(net(windows::Win32::Foundation::GetLastError().0)); }
-    let hd: Vec<u16> = format!("Content-Type: application/json\r\n{hd}\r\n").encode_utf16().collect(); let b = body.unwrap_or("").as_bytes();
-    WinHttpSendRequest(r.0, Some(&hd), if b.is_empty() { None } else { Some(b.as_ptr() as _) }, b.len() as u32, b.len() as u32, 0).map_err(|e| net(e.code().0 as u32 & 0xffff))?; WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|e| net(e.code().0 as u32 & 0xffff))?;
-    let mut st = 0u32; let mut n = 4u32; WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut st as *mut _ as _), &mut n, std::ptr::null_mut()).map_err(|e| net(e.code().0 as u32 & 0xffff))?;
-    let mut o = vec![]; loop { let mut buf = [0u8; 16384]; let mut got = 0; WinHttpReadData(r.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut got).map_err(|e| net(e.code().0 as u32 & 0xffff))?; if got == 0 || o.len() > 30_000_000 { break; } o.extend_from_slice(&buf[..got as usize]) } Ok((st, String::from_utf8_lossy(&o).into_owned()))
-} }
 fn api_err(st: u32, body: &str) -> String { let j = J::parse(body).unwrap_or(J::Null); let e = j.get("error"); let m = e.get("message").s(); let why = e.get("details").arr().iter().map(|d| d.get("reason").s()).find(|s| !s.is_empty()).unwrap_or("");
     match (st, why) { (_, "API_KEY_INVALID") | (401, _) => "המפתח אינו תקין. בדקו שהועתק במלואו. מפתח חדש עשוי להיכנס לתוקף רק אחרי כדקה".into(), (403, _) => "המפתח אינו מורשה להשתמש ב־Gemini. ייתכן שצריך להגדיר לו הגבלה ל־Gemini API בלבד ב־AI Studio".into(), (404, _) => "מודל ה־AI שנבחר אינו זמין. בחרו מודל אחר במסך ההגדרות".into(), (429, _) => "הגעתם למכסת השימוש של Google. נסו שוב מאוחר יותר או בחרו מודל אחר".into(), (500..=599, _) => "השירות של Google עמוס כרגע. נסו שוב בעוד רגע".into(), (400, _) if m.contains("location") => "השירות אינו זמין באזור שלכם".into(), _ => format!("Google החזירה שגיאה {st}: {}", m.chars().take(160).collect::<String>()) } }
 /// A Gemini model as the user sees it. `state`: 0 unknown, 1 available, 2 not available, 3 available but its quota is used up.
@@ -143,13 +119,6 @@ fn generate(key: &str, model: &str, system: &str, user: &str, schema: Option<J>,
     let j = J::parse(&b).ok_or("תשובה לא מובנת מ־Google")?; let c = j.get("candidates").at(0); let t: String = c.get("content").get("parts").arr().iter().filter(|p| !p.get("thought").b(false)).map(|p| p.get("text").s()).collect(); if t.trim().is_empty() { Err("המודל לא החזיר תשובה. נסו לנסח את ההוראה אחרת".into()) } else { Ok(t) }
 }
 pub fn b64(d: &[u8]) -> String { let t = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; let mut o = String::with_capacity(d.len() * 4 / 3 + 4); for c in d.chunks(3) { let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32; for i in 0..4 { o.push(if i <= c.len() { t[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' }) } } o }
-/// Secrets are protected with the Windows account of the current user (DPAPI).
-pub fn protect(s: &str, back: bool) -> Option<String> { unsafe {
-    let inp: Vec<u8> = if back { s.as_bytes().chunks_exact(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap_or("0"), 16).unwrap_or(0)).collect() } else { s.as_bytes().to_vec() }; if inp.is_empty() { return None; }
-    let i = CRYPT_INTEGER_BLOB { cbData: inp.len() as u32, pbData: inp.as_ptr() as *mut u8 }; let mut o = CRYPT_INTEGER_BLOB::default(); if back { CryptUnprotectData(&i, None, None, None, None, 0, &mut o).ok()? } else { CryptProtectData(&i, PCWSTR::null(), None, None, None, 0, &mut o).ok()? }
-    let d = std::slice::from_raw_parts(o.pbData, o.cbData as usize).to_vec(); let _ = windows::Win32::Foundation::LocalFree(windows::Win32::Foundation::HLOCAL(o.pbData as _)); if back { String::from_utf8(d).ok() } else { Some(d.iter().map(|b| format!("{b:02x}")).collect()) }
-} }
-
 /// Command line: PixAlbum.exe --auto <folder> <out.pdf> [instructions] — sorts, builds and exports without a window.
 pub fn auto(a: &[String]) -> std::result::Result<String, String> {
     let dir = Path::new(a.first().ok_or("missing folder")?); let out = PathBuf::from(a.get(1).ok_or("missing output")?); let mut files = vec![]; scan(dir, &mut files, 0); let m = face::Models::load(&assets().join("models")).map_err(|e| e.to_string())?;
