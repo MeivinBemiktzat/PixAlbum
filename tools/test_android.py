@@ -63,7 +63,7 @@ for k in range(16):
         continue
     if click("Show roots", "Open navigation drawer"): continue
     time.sleep(2)
-time.sleep(16); shot("photos"); open("check/surfaces.txt", "w").write(sh("dumpsys", "SurfaceFlinger")); open("check/windows.txt", "w").write(sh("dumpsys", "window", "-a")); check(front(), "back from the folder picker")
+time.sleep(16); shot("photos"); check(front(), "back from the folder picker")
 print("-- album"); nav(2); shot("people"); nav(3); shot("create"); at(U / 2, 62 + 35, True); time.sleep(14); shot("editor"); check(front(), "album built")
 at(U / 2, VH * 0.4); shot("selected"); at(U - U / 8 * 2.5, 62 + 26, True); time.sleep(2); shot("backgrounds")
 print("-- export"); nav(5); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); shot("export")
