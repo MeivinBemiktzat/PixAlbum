@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the APK in an emulator. usage: test_android.sh <api level>
 set -e
-API=$1; T=google_apis; S=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-$API;$T;x86_64"; mkdir -p check; export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+API=$1; export ANDROID_AVD_HOME=$HOME/.android/avd; mkdir -p "$ANDROID_AVD_HOME"; T=google_apis; S=$ANDROID_HOME/cmdline-tools/latest/bin; I="system-images;android-$API;$T;x86_64"; mkdir -p check; export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
 (yes || true) | "$S/sdkmanager" emulator platform-tools "$I" >/dev/null; echo no | "$S/avdmanager" create avd -f -n t -k "$I" -d pixel_4 >/dev/null
 echo "hw.ramSize=4096" >> ~/.android/avd/t.avd/config.ini; echo "disk.dataPartition.size=6G" >> ~/.android/avd/t.avd/config.ini
 emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > check/emulator.log 2>&1 &
