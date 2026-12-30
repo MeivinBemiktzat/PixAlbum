@@ -33,8 +33,8 @@ for _ in range(3):
     if front(): break
     click("Wait", "OK", "Close app"); time.sleep(5)
 shot("home"); check(front(), "the program opens")
-w = sh("dumpsys", "window"); m = re.search(r"mStable=\[\d+,(\d+)\]\[\d+,(\d+)\]", w) if API < 30 else None; top, bot = (int(m[1]), int(m[2])) if m else (0, H)
-if not m:
+w = sh("dumpsys", "window"); m = re.search(r"mStable=\[\d+,(\d+)\]\[\d+,(\d+)\]", w) if API < 30 else None; top, bot = (int(m[1]), int(m[2])) if m else (int(24 * D), int(H - 48 * D)) if API < 30 else (0, H)
+if API >= 30:
     f = [list(map(int, x)) for x in re.findall(r"navigationBars[^\n]*?frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]", w)]; f = [x for x in f if x[3] == H and x[1] > H * 0.8]; bot = f[0][1] if f else H
     f = [list(map(int, x)) for x in re.findall(r"statusBars[^\n]*?frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]", w)]; f = [x for x in f if x[1] == 0 and 0 < x[3] < H * 0.1]; top = f[0][3] if f else 0
 print("content from", top, "to", bot, "scale", K); U = W / K; VH = (bot - top) / K
@@ -42,7 +42,7 @@ def at(x, y, up=False): tap(x * K, (bot - y * K) if up else (top + y * K))
 def nav(k): at(U - U / 7 * (k + 0.5), 31, True); time.sleep(1.5)
 
 print("-- choose a folder"); at(U - 100, 14 + 224 - 44); time.sleep(4); sh("input", "text", "Family"); time.sleep(2); shot("name"); sh("input", "keyevent", "BACK"); time.sleep(2); at(U / 2 + 75, VH / 2 + 86); time.sleep(4); shot("folder-ask"); check(not front(), "the system asks for pictures")
-model = sh("getprop", "ro.product.model").strip(); inside = False
+model = sh("getprop", "ro.product.model").strip(); inside = shown = False
 for k in range(16):
     if front() and k > 1: break
     if click("Allow all", "While using the app") or (find("Photos and media") is None and click("Allow", "ALLOW")): time.sleep(2); continue
@@ -51,15 +51,18 @@ for k in range(16):
     if click("DCIM"): continue
     if k == 3: shot("picker")
     if click(model, "Internal storage", "SDCARD"): continue
+    if not shown and click("More options"):
+        shown = click("Show internal storage", "Show SD card", "Show advanced devices")
+        if not shown: sh("input", "keyevent", "BACK"); shown = True
+        continue
     if click("Show roots", "Open navigation drawer"): continue
-    if click("More options"): click("Show internal storage", "Show SD card", "Show advanced devices"); continue
     time.sleep(2)
 time.sleep(16); shot("photos"); check(front(), "back from the folder picker")
 print("-- album"); nav(2); shot("people"); nav(3); shot("create"); at(U / 2, 62 + 35, True); time.sleep(14); shot("editor"); check(front(), "album built")
 at(U / 2, VH * 0.4); shot("selected"); at(U - U / 8 * 2.5, 62 + 26, True); time.sleep(2); shot("backgrounds")
 print("-- export"); nav(5); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); shot("export")
 from PIL import Image
-im = Image.open(sorted(glob.glob("check/*-export.png"))[0]).convert("RGB"); g = [y for y in range(top, int(bot - 62 * K), 4) if (lambda c: c[0] > 200 and 150 < c[1] < 205 and c[2] < 130)(im.getpixel((int(W * 0.25), y)))]; print("gold rows", len(g))
+im = Image.open(sorted(glob.glob("check/*-export.png"))[0]).convert("RGB"); g = [y for y in range(top, int(bot - 62 * K), 4) if (lambda c: c[0] > 165 and c[0] > c[1] + 25 > c[2] + 65)(im.getpixel((int(W * 0.25), y)))]; print("gold rows", len(g))
 if g: tap(W / 2, sum(g) / len(g))
 time.sleep(4); shot("save-ask"); click("Save", "SAVE"); time.sleep(25); shot("exported"); pdf = [l for l in sh("find", "/sdcard/", "-name", "*.pdf").split("\n") if l.strip()]; print(pdf); size = int((re.findall(r"\d+", sh("stat", "-c", "%s", f"'{pdf[0].strip()}'")) or [0])[0]) if pdf else 0; check(size > 100000, f"PDF saved, {size} bytes")
 if pdf: sp.run(["adb", "pull", pdf[0].strip(), "check/album.pdf"], capture_output=True)

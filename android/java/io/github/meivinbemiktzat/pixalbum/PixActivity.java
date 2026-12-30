@@ -168,6 +168,7 @@ public class PixActivity extends SDLActivity {
         String p = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : "android.permission.READ_EXTERNAL_STORAGE"; if (checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED) return;
         SharedPreferences s = getPreferences(MODE_PRIVATE); if (s.getBoolean("asked", false)) return; s.edit().putBoolean("asked", true).apply();
         answers.clear(); runOnUiThread(() -> requestPermissions(Build.VERSION.SDK_INT >= 34 ? new String[]{p, "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"} : new String[]{p}, ASK_RIGHTS)); answer();
+        try { Thread.sleep(600); } catch (InterruptedException ignored) { } // Android 14 keeps the screen dim when the next window opens before this one has faded
     }
 
     private static class Doc { String id, name = "", mime = ""; long size = -1, time; Uri uri; File to; }
