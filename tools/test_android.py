@@ -11,13 +11,11 @@ def dump():
         g = lambda k: (re.search(k + r'="([^"]*)"', m[0]) or [0, ""])[1]; g2 = lambda k: re.sub("[\u2066-\u2069\u200e\u200f\u202a-\u202e]", "", html.unescape(g(k))).replace("\u201c", '"').replace("\u201d", '"'); b = list(map(int, re.findall(r"\d+", g("bounds"))))
         if len(b) == 4: out.append((g2("text"), g2("content-desc"), g("enabled") == "true", (b[0] + b[2]) // 2, (b[1] + b[3]) // 2))
     return out
-last = [None, 0]
 def tap(x, y):
-    # old file pickers miss some kinds of taps, so a repeated one is made in another way
-    x, y = int(x), int(y); last[1] = last[1] + 1 if last[0] == (x, y) else 0; last[0] = (x, y); k = last[1] % 3
-    if k == 0: sh("input", "tap", str(x), str(y))
-    elif k == 1: sh(f"input swipe {x} {y} {x} {y} 90")
-    else: sh(f"input tap {x} {y} & input tap {x} {y}; wait")
+    x, y = int(x), int(y)
+    if API < 26: # "input tap" is not taken for a finger by the old file picker
+        for b in (1, 0): sp.run(["adb", "emu", "event", "mouse", str(x), str(y), "0", str(b)], capture_output=True, timeout=20); time.sleep(.09)
+    else: sh("input", "tap", str(x), str(y))
     time.sleep(1.5)
 def find(*names):
     d = dump()
@@ -54,6 +52,7 @@ for k in range(16):
     if front() and k > 1: break
     if click("Allow all", "While using the app") or (find("Photos and media") is None and click("Allow", "ALLOW")): time.sleep(2); continue
     if inside and click("Use this folder", "USE THIS FOLDER", "Select", "SELECT", "Allow access to \"Family\""): time.sleep(2); continue
+    if inside and API == 29 and not front(): tap(W / 2, bot - 20 * D); time.sleep(2); continue # this button is missing from the list of elements
     if not inside and click("Family"): inside = True; continue
     if not inside and click("DCIM"): continue
     if k in (3, 9): shot("picker"); print([d[:2] for d in dump() if d[0] or d[1]])
@@ -64,7 +63,7 @@ for k in range(16):
         continue
     if click("Show roots", "Open navigation drawer"): continue
     time.sleep(2)
-time.sleep(16); shot("photos"); check(front(), "back from the folder picker")
+time.sleep(16); shot("photos"); open("check/surfaces.txt", "w").write(sh("dumpsys", "SurfaceFlinger")); open("check/windows.txt", "w").write(sh("dumpsys", "window", "-a")); check(front(), "back from the folder picker")
 print("-- album"); nav(2); shot("people"); nav(3); shot("create"); at(U / 2, 62 + 35, True); time.sleep(14); shot("editor"); check(front(), "album built")
 at(U / 2, VH * 0.4); shot("selected"); at(U - U / 8 * 2.5, 62 + 26, True); time.sleep(2); shot("backgrounds")
 print("-- export"); nav(5); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); sh("input", "swipe", str(W // 2), str(int(H * 0.7)), str(W // 2), str(int(H * 0.15)), "300"); time.sleep(2); shot("export")
