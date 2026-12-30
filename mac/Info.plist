@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleExecutable</key><string>PixAlbum</string>
+  <key>CFBundleIdentifier</key><string>io.github.meivinbemiktzat.pixalbum</string>
+  <key>CFBundleName</key><string>PixAlbum</string>
+  <key>CFBundleDisplayName</key><string>PixAlbum</string>
+  <key>LSHasLocalizedDisplayName</key><true/>
+  <key>CFBundleDevelopmentRegion</key><string>he</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@V@</string>
+  <key>CFBundleVersion</key><string>@V@</string>
+  <key>CFBundleIconFile</key><string>app</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.photography</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSDesktopFolderUsageDescription</key><string>לקריאת התמונות שבחרתם</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>לקריאת התמונות ולשמירת האלבום</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>לקריאת התמונות שבחרתם</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>לקריאת התמונות מהכונן שבחרתם</string>
+  <key>CFBundleDocumentTypes</key><array><dict>
+    <key>CFBundleTypeName</key><string>Pictures</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>None</string>
+    <key>LSItemContentTypes</key><array><string>public.image</string><string>public.folder</string></array>
+  </dict></array>
+</dict></plist>

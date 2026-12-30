@@ -45,7 +45,7 @@ fn spawn(m: &LModel, sig: &str, ctx: usize, gpu: bool) -> Res<u32> {
     let (o, e) = std::fs::File::create(log_path()).and_then(|f| Ok((f.try_clone()?, f))).map(|(a, b)| (Stdio::from(a), Stdio::from(b))).unwrap_or((Stdio::null(), Stdio::null()));
     let mut c = Command::new(engine()); c.current_dir(engine().parent().unwrap_or(Path::new("."))).env("LLAMA_API_KEY", &key).stdin(Stdio::null()).stdout(o).stderr(e);
     c.args(["--host", "127.0.0.1", "--port", &port.to_string(), "--offline", "--no-ui", "-np", "1", "-c", &ctx.to_string(), "--reasoning", "off", "--sleep-idle-seconds", "600", "-m", &m.path]);
-    if !m.mm.is_empty() { c.args(["--mmproj", &m.mm]); } if !gpu { c.args(["--device", "none", "--no-mmproj-offload"]); }
+    if !m.mm.is_empty() { c.args(["--mmproj", &m.mm]); } let vk = engine().with_file_name("libpixgpu.so"); if gpu && vk.exists() { c.env("GGML_BACKEND_PATH", vk); } if !gpu { c.args(["--device", "none", "--no-mmproj-offload"]); }
     let child = launch(&mut c).map_err(|e| format!("מנוע ה־AI המקומי לא הופעל ({e})"))?;
     let no = NO.fetch_add(1, Relaxed) + 1; let mut s = SRV.lock().map_err(|e| e.to_string())?; if let Some(mut x) = s.replace(Srv { child, port, key, sig: sig.into(), ctx, no }) { let _ = x.child.kill(); } Ok(no)
 }

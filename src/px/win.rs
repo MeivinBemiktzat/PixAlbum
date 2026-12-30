@@ -6,9 +6,9 @@ use crate::gfx::*;
 use crate::ui::*;
 use sdl3_sys::everything::*;
 use std::ffi::{c_void, CStr, CString};
-use std::path::{Path, PathBuf};
+#[cfg(not(target_os = "android"))] use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering::*};
-use std::sync::mpsc::{channel, Sender};
+#[cfg(not(target_os = "android"))] use std::sync::mpsc::{channel, Sender};
 use std::time::Instant;
 
 static WAKE: AtomicU32 = AtomicU32::new(0);
@@ -49,7 +49,7 @@ fn go(args: Vec<String>) -> Result<(), String> { unsafe {
     if !crate::os::phone() { SDL_SetWindowMinimumSize(win, (1060. * dens) as i32, (680. * dens) as i32); if big { SDL_MaximizeWindow(win); } } SDL_ShowWindow(win); SDL_StopTextInput(win);
     let (dl, dsrc) = load_decor(); let g = Gfx::new(Out::Screen(rn, max), &assets(), dsrc.clone()); let mut ui = Ui::new(g); ui.clipboard = Some(clipboard); let app = Box::into_raw(Box::new(App::new(ui, dl, dsrc, 1.))); APP.store(app, Relaxed); SDL_AddEventWatch(Some(watch), std::ptr::null_mut()); let app = &mut *app;
     let mut i = Input { drops: args, x: -1e4, y: -1e4, ..Default::default() }; let (mut dirty, mut live, mut last, mut quit, mut typing) = (true, true, Instant::now(), false, false); let cur: Vec<*mut SDL_Cursor> = [SDL_SYSTEM_CURSOR_DEFAULT, SDL_SYSTEM_CURSOR_POINTER, SDL_SYSTEM_CURSOR_TEXT, SDL_SYSTEM_CURSOR_MOVE, SDL_SYSTEM_CURSOR_NWSE_RESIZE, SDL_SYSTEM_CURSOR_NESW_RESIZE, SDL_SYSTEM_CURSOR_EW_RESIZE, SDL_SYSTEM_CURSOR_NS_RESIZE].into_iter().map(|c| SDL_CreateSystemCursor(c)).collect(); let mut shown = 0u8;
-    let mut fingers: Vec<(u64, f32, f32)> = vec![]; let mut tch: Option<Touch> = None; let mut tap = (Instant::now(), -1e4f32, -1e4f32); let mut leave = false; let mut view = View::default(); let _ = start;
+    let mut fingers: Vec<(u64, f32, f32)> = vec![]; let mut tch: Option<Touch> = None; let mut tap = (Instant::now(), -1e4f32, -1e4f32); let mut awake = false; let mut leave = false; let mut view = View::default(); let _ = start;
     while !quit {
         let hold = tch.as_ref().is_some_and(|t| !t.moved && !t.long); let mut e = SDL_Event::default(); let mut any = if dirty || live || leave { SDL_PollEvent(&mut e) } else { SDL_WaitEventTimeout(&mut e, if hold { 60 } else { 400 }) }; if !any && app.needs_tick() { dirty = true }
         while any {
@@ -73,11 +73,14 @@ fn go(args: Vec<String>) -> Result<(), String> { unsafe {
                     else { if let Some(f) = fingers.iter_mut().find(|f| f.0 == e.tfinger.fingerID.0) { f.1 = x; f.2 = y } if let Some(t) = tch.as_mut().filter(|t| t.id == e.tfinger.fingerID.0) { if (x - t.x0).hypot(y - t.y0) > 9. { t.moved = true } i.x = x; i.y = y } } }
                 SDL_EVENT_FINGER_UP | SDL_EVENT_FINGER_CANCELED => { fingers.retain(|f| f.0 != e.tfinger.fingerID.0); if tch.as_ref().is_some_and(|t| t.id == e.tfinger.fingerID.0) { tch = None; i.down = false; if t == SDL_EVENT_FINGER_UP { i.release = true } else { i.cancel = true } } if fingers.is_empty() { i.ctrl = false; leave = true } stop = true }
                 SDL_EVENT_RENDER_DEVICE_RESET | SDL_EVENT_RENDER_TARGETS_RESET => { app.cache.clear(); app.ui.g.lost() }
+                SDL_EVENT_SCREEN_KEYBOARD_HIDDEN => if cfg!(target_os = "android") { app.ui.focus = 0 },
                 _ => {}
             }
             // a press and its release must reach the interface in separate frames
             if stop || quit { break; } any = SDL_PollEvent(&mut e);
         }
+        #[cfg(target_os = "android")] i.drops.extend(super::droid::drops());
+        let busy = app.working(); if busy != awake { awake = busy; if busy { SDL_DisableScreenSaver(); } else { SDL_EnableScreenSaver(); } }
         if let Some(t) = &mut tch { if !t.moved && !t.long && t.t.elapsed().as_millis() > 430 { t.long = true; i.long = true; i.rpress = true; dirty = true } }
         if dirty || live || leave {
             BUSY.store(true, Relaxed); dirty = false; let gone = leave && !i.release && !i.cancel; if gone { leave = false; if !i.down { i.x = -1e4; i.y = -1e4 } } let (mut pw, mut ph) = (0, 0); SDL_GetRenderOutputSize(rn, &mut pw, &mut ph); view = View::of(win, pw.max(8) as f32, ph.max(8) as f32);
@@ -105,8 +108,8 @@ mod dlg {
     use super::*;
     struct Ask { tx: Sender<Option<Vec<PathBuf>>>, kind: u8, title: CString, name: CString, filters: Vec<SDL_DialogFileFilter>, _keep: Vec<CString> }
     unsafe extern "C" fn done(u: *mut c_void, l: *const *const std::ffi::c_char, _: i32) { let a = Box::from_raw(u as *mut Ask); let mut v = vec![]; if !l.is_null() { let mut k = 0; while !(*l.add(k)).is_null() { v.push(PathBuf::from(CStr::from_ptr(*l.add(k)).to_string_lossy().into_owned())); k += 1 } } let _ = a.tx.send(if v.is_empty() { None } else { Some(v) }); }
-    unsafe extern "C" fn show(u: *mut c_void) { let a = &*(u as *mut Ask); let p = SDL_CreateProperties(); SDL_SetPointerProperty(p, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, WIN.load(Relaxed) as _); SDL_SetStringProperty(p, SDL_PROP_FILE_DIALOG_TITLE_STRING, a.title.as_ptr()); SDL_SetBooleanProperty(p, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, a.kind != 2);
-        if !a.filters.is_empty() { SDL_SetPointerProperty(p, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, a.filters.as_ptr() as _); SDL_SetNumberProperty(p, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, a.filters.len() as i64); } if a.kind == 2 { SDL_SetStringProperty(p, SDL_PROP_FILE_DIALOG_LOCATION_STRING, a.name.as_ptr()); } SDL_ShowFileDialogWithProperties(match a.kind { 0 => SDL_FILEDIALOG_OPENFOLDER, 2 => SDL_FILEDIALOG_SAVEFILE, _ => SDL_FILEDIALOG_OPENFILE }, Some(done), u, p); SDL_DestroyProperties(p); }
+    unsafe extern "C" fn show(u: *mut c_void) { let a = &*(u as *mut Ask); let p = SDL_CreateProperties(); SDL_SetPointerProperty(p, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, WIN.load(Relaxed) as _); SDL_SetStringProperty(p, SDL_PROP_FILE_DIALOG_TITLE_STRING, a.title.as_ptr()); SDL_SetBooleanProperty(p, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, a.kind != 2 && a.kind != 4);
+        if !a.filters.is_empty() { SDL_SetPointerProperty(p, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, a.filters.as_ptr() as _); SDL_SetNumberProperty(p, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, a.filters.len() as i64); } if a.kind == 2 { SDL_SetStringProperty(p, SDL_PROP_FILE_DIALOG_LOCATION_STRING, a.name.as_ptr()); } SDL_ShowFileDialogWithProperties(match a.kind { 0 => SDL_FILEDIALOG_OPENFOLDER, 4 => SDL_FILEDIALOG_OPENFOLDER, 2 => SDL_FILEDIALOG_SAVEFILE, _ => SDL_FILEDIALOG_OPENFILE }, Some(done), u, p); SDL_DestroyProperties(p); }
     pub fn pick(kind: u8, title: &str) -> Option<Vec<PathBuf>> {
         let f: Vec<(&str, &str)> = match kind { 1 => vec![("תמונות", "jpg;jpeg;png;webp;heic;heif;tif;tiff;bmp;gif;JPG;JPEG;PNG;WEBP;HEIC;HEIF;TIF;TIFF;BMP;GIF")], 2 => vec![("PDF", "pdf")], 3 => vec![("מודל AI (GGUF)", "gguf")], _ => vec![] }; let keep: Vec<CString> = f.iter().flat_map(|x| [cs(x.0), cs(x.1)]).collect(); let filters = keep.chunks(2).map(|c| SDL_DialogFileFilter { name: c[0].as_ptr(), pattern: c[1].as_ptr() }).collect();
         let dir = std::env::var("HOME").unwrap_or_default(); let docs = Path::new(&dir).join("Documents"); let base = if docs.is_dir() { docs } else { dir.into() }; let (tx, rx) = channel(); let a = Box::new(Ask { tx, kind, title: cs(if kind == 2 { "שמירת האלבום" } else { title }), name: cs(&base.join(format!("{title}.pdf")).to_string_lossy()), filters, _keep: keep });

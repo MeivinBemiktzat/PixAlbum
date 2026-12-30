@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=PixAlbum
+Name[he]=פיקסאלבום
+Comment=Smart photo albums, ready for print
+Comment[he]=אלבומי תמונות חכמים, מוכנים להדפסה
+Exec=pixalbum %F
+Icon=pixalbum
+Terminal=false
+Categories=Graphics;Photography;
+MimeType=inode/directory;
+Keywords=photo;album;תמונות;אלבום;
+StartupWMClass=io.github.meivinbemiktzat.pixalbum

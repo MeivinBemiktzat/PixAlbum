@@ -1,8 +1,10 @@
 //! Folders, network, secrets and processes on macOS, Linux and Android.
 use crate::engine::Host;
+#[cfg(not(target_os = "android"))]
 use std::path::PathBuf;
 use std::process::{Child, Command};
 
+#[cfg(not(target_os = "android"))]
 fn exe_dir() -> PathBuf { std::env::current_exe().and_then(|p| p.canonicalize()).ok().and_then(|p| p.parent().map(|p| p.to_path_buf())).unwrap_or_default() }
 #[cfg(not(target_os = "android"))]
 fn home() -> PathBuf { std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(exe_dir) }

@@ -65,3 +65,12 @@ opt-level = 3
 lto = "thin"
 codegen-units = 4
 panic = "unwind"
+
+# The Android version is a library that the Java activity loads.
+[features]
+apk = []
+[[example]]
+name = "main"
+path = "src/main.rs"
+crate-type = ["cdylib"]
+required-features = ["apk"]

@@ -94,7 +94,7 @@ fn go(args: Vec<String>) -> Result<()> { unsafe {
 /// kind: 0 folders, 1 pictures, 2 save as PDF (the title is the suggested name), 3 AI model. Must run on its own thread.
 pub fn pick(kind: u8, title: &str) -> Option<Vec<PathBuf>> { unsafe { let h = hwnd();
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); if kind == 2 { return save(h, title).map(|p| vec![p]); }
-    let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?; let o = d.GetOptions().ok()?; d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | if kind == 0 { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?; let _ = d.SetTitle(&HSTRING::from(title));
+    let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?; let o = d.GetOptions().ok()?; d.SetOptions(o | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT | if kind == 0 || kind == 4 { FOS_PICKFOLDERS } else { FOS_FILEMUSTEXIST }).ok()?; let _ = d.SetTitle(&HSTRING::from(title));
     if kind == 1 { let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("תמונות"), pszSpec: w!("*.jpg;*.jpeg;*.png;*.webp;*.heic;*.heif;*.tif;*.tiff;*.bmp;*.gif") }]); } if kind == 3 { let _ = d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("מודל AI (GGUF)"), pszSpec: w!("*.gguf") }]); } d.Show(h).ok()?; let r = d.GetResults().ok()?; let mut v = vec![]; for i in 0..r.GetCount().ok()? { if let Ok(p) = r.GetItemAt(i).and_then(|x| x.GetDisplayName(SIGDN_FILESYSPATH)) { v.push(PathBuf::from(p.to_string().unwrap_or_default())); CoTaskMemFree(Some(p.0 as _)) } } if v.is_empty() { None } else { Some(v) }
 } }
 fn save(h: HWND, name: &str) -> Option<PathBuf> { unsafe {

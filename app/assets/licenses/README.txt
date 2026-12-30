@@ -2,6 +2,7 @@
 
 אייקונים ועיטורי קו: Phosphor Icons, רישיון MIT (phosphor-icons-MIT.txt)
 גופנים: Google Fonts, רישיון SIL OFL 1.1 (קובץ font-*-OFL.txt לכל משפחה)
+בגרסאות macOS, Linux ו־Android: SDL3 (SDL3-zlib.txt), וספריות Rust (rust-libraries.txt)
 
 מודלים לזיהוי פנים, הומרו לפורמט pxm:
   yunet.pxm   YuNet face detection, OpenCV Zoo, MIT

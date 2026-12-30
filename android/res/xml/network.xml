@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Certificates that the user installed are trusted too, as filtered internet services need them.
+     Google's own roots are included for old systems. The local AI engine is reached on this device only. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors><certificates src="system" /><certificates src="user" /><certificates src="@raw/google_roots" /></trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config>
+</network-security-config>
