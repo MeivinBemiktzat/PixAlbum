@@ -73,6 +73,6 @@ for k in range(10):
     if not click("Show roots"): time.sleep(2)
 time.sleep(45); shot("model"); print(sh("ps", "-A") if API > 25 else sh("ps")) if False else None
 check("llama-server" in (sh("ps", "-A") if API > 25 else sh("ps")), "the local AI engine runs")
-sh("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"); time.sleep(3); sh("am", "start", "-W", "-n", f"{P}/.PixActivity"); time.sleep(4); shot("resumed"); check(front(), "returns from the background")
+sh("am", "start", "-W", "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME"); time.sleep(3); sh("am", "start", "-W", "-n", f"{P}/.PixActivity"); time.sleep(6); shot("resumed"); from PIL import ImageStat; check(sum(ImageStat.Stat(Image.open(sorted(glob.glob("check/*-resumed.png"))[0]).convert("L")).mean) > 40, "the picture is drawn again"); check(front(), "returns from the background")
 log = sh("logcat", "-d", "-b", "crash"); check(P not in log, "no crashes"); print(log[-3000:] if P in log else "")
 print("failed:", bad) if bad else print("all checks passed"); sys.exit(bool(bad))
