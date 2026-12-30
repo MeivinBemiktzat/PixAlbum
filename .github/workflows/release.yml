@@ -74,5 +74,9 @@ jobs:
         with: { name: setup, path: dist }
       - uses: actions/download-artifact@v4
         with: { pattern: "app-*", path: dist, merge-multiple: true }
+      - name: Check that the APK is signed with the release key
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs "dist/PixAlbum-$V.apk" | grep -q 15683843c1cf3bdae0704f34ee152da47b393e41b3971f70d610de488cc4fd44 || { echo "::error::the APK is not signed with the release key: set the secrets ANDROID_KEYSTORE and ANDROID_KEYSTORE_PASS"; exit 1; }
       - name: Publish release
         run: ls -l dist; gh release create "v$V" dist/* --target "$GITHUB_SHA" --title "פיקסאלבום $V" --notes-file "docs/releases/$V.md"
