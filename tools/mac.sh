@@ -4,6 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."; ARCH=$1; V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); B=b13729; W=$PWD/target/mac/$ARCH; mkdir -p "$W" dist
 export MACOSX_DEPLOYMENT_TARGET=11.0; [ "$ARCH" = arm64 ] && T=aarch64-apple-darwin || T=x86_64-apple-darwin
+# SDL asks for the system version through a function of the compiler's own library
+export RUSTFLAGS="-C link-arg=$(clang -print-resource-dir)/lib/darwin/libclang_rt.osx.a"
 CMAKE_OSX_ARCHITECTURES=$ARCH cargo build --profile port --target $T
 get() { [ -f "$1" ] || { curl -sfL --retry 3 -o "$1.part" "$2"; mv "$1.part" "$1"; }; echo "$3  $1" | shasum -a 256 -c - >/dev/null; }
 get "$W/../llama.tgz" https://github.com/ggml-org/llama.cpp/archive/refs/tags/$B.tar.gz 2d3a11b872437100111b2fbd6c7e95aa121bd903a0a91c85dd62c7b2dd62051d

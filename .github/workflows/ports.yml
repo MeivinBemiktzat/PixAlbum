@@ -21,7 +21,7 @@ jobs:
       - name: Tools
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq cmake ninja-build squashfs-tools xvfb xdotool imagemagick libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libwayland-dev libdecor-0-dev libvulkan1
+          sudo apt-get install -yq cmake ninja-build squashfs-tools xvfb xdotool imagemagick python3-pil libasound2-dev libpulse-dev libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libwayland-dev libdecor-0-dev libvulkan1
           rustup toolchain install 1.100.1 --profile minimal && rustup default 1.100.1
       - uses: actions/cache@v4
         with: { path: "~/.cargo/registry\ntarget/port", key: "port-${{ matrix.os }}-${{ hashFiles('Cargo.lock') }}" }
@@ -29,9 +29,14 @@ jobs:
       - name: Check the installed package
         run: |
           sudo apt-get install -yq ./dist/*.deb
-          python3 tools/test_pics.py pics && tools/test_desktop.sh /usr/bin/pixalbum
-          mkdir t && tar xzf dist/*.tar.gz -C t && ./t/PixAlbum-*/install.sh && ~/.local/bin/pixalbum --auto pics check/tar.pdf
-          chmod +x dist/*.AppImage && APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --auto pics check/appimage.pdf
+          python3 tools/test_pics.py pics
+          cargo test --profile port google_answers -- --ignored
+          tools/test_desktop.sh /usr/bin/pixalbum
+          mkdir t; tar xzf dist/*.tar.gz -C t
+          ./t/PixAlbum-*/install.sh
+          ~/.local/bin/pixalbum --auto pics check/tar.pdf
+          chmod +x dist/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --auto pics check/appimage.pdf
       - uses: actions/upload-artifact@v4
         with: { name: "app-${{ matrix.os }}", path: dist, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
@@ -53,8 +58,11 @@ jobs:
       - run: tools/mac.sh ${{ matrix.arch }}
       - name: Check the app from the disk image
         run: |
-          hdiutil attach -nobrowse -mountpoint /tmp/vol dist/*.dmg && cp -R /tmp/vol/PixAlbum.app /Applications/ && hdiutil detach /tmp/vol
-          python3 tools/test_pics.py pics && tools/test_desktop.sh /Applications/PixAlbum.app/Contents/MacOS/PixAlbum
+          hdiutil attach -nobrowse -mountpoint /tmp/vol dist/*.dmg
+          cp -R /tmp/vol/PixAlbum.app /Applications/
+          hdiutil detach /tmp/vol
+          python3 tools/test_pics.py pics
+          tools/test_desktop.sh /Applications/PixAlbum.app/Contents/MacOS/PixAlbum
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "app-mac-${{ matrix.arch }}", path: dist, if-no-files-found: ignore }
@@ -62,20 +70,40 @@ jobs:
         if: always()
         with: { name: "check-mac-${{ matrix.arch }}", path: check, if-no-files-found: ignore }
 
-  apk:
+  android-libs:
+    strategy:
+      matrix: { abi: [arm64-v8a, armeabi-v7a, x86_64] }
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+      - id: libs
+        uses: actions/cache@v4
+        with: { path: target/android/lib, key: "android-${{ matrix.abi }}-${{ hashFiles('tools/android_libs.sh') }}" }
+      - if: steps.libs.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq ninja-build
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358' >/dev/null
+          ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358 tools/android_libs.sh ${{ matrix.abi }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "libs-${{ matrix.abi }}", path: target/android/lib, if-no-files-found: error, retention-days: 1 }
+
+  apk:
+    needs: android-libs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
       - name: Tools
         run: |
-          sudo apt-get update -q && sudo apt-get install -yq ninja-build glslc
+          sudo apt-get update -q && sudo apt-get install -yq zip
           rustup toolchain install 1.100.1 --profile minimal -t aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android && rustup default 1.100.1
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'ndk;28.2.13676358' 'platforms;android-35' 'build-tools;35.0.0' >/dev/null
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-      - id: libs
-        uses: actions/cache@v4
-        with: { path: "target/android/lib\ntarget/android/src/sdl", key: "android-${{ hashFiles('tools/android_libs.sh') }}" }
+      - uses: actions/download-artifact@v4
+        with: { pattern: "libs-*", path: target/android/lib, merge-multiple: true }
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\ntarget/*-linux-android*", key: "apk-${{ hashFiles('Cargo.lock') }}" }
       - name: Build
         env: { KS: "${{ secrets.ANDROID_KEYSTORE }}", PIXALBUM_KEYSTORE_PASS: "${{ secrets.ANDROID_KEYSTORE_PASS }}" }
         run: |

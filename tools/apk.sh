@@ -14,7 +14,7 @@ for ABI in "$@"; do
   cargo build --profile port --target $RT --example main --features apk
   mkdir -p "$T/stage/lib/$ABI"; cp "$W/lib/$ABI"/*.so "$T/stage/lib/$ABI/"; cp "target/$RT/port/examples/libmain.so" "$T/stage/lib/$ABI/"; "$TC/llvm-strip" "$T/stage/lib/$ABI/libmain.so"
 done
-SDLJ=$W/src/sdl/android-project/app/src/main/java; [ -d "$SDLJ" ] || { echo "SDL sources missing"; exit 1; }
+SDLJ=$W/src/sdl/android-project/app/src/main/java; tools/android_libs.sh x86_64 source
 javac -nowarn -Xlint:-options -encoding UTF-8 -source 11 -target 11 -classpath "$PL" -d "$T/classes" $(find "$SDLJ" android/java -name '*.java') 2>&1 | grep -v "^Note" || true
 "$BT/d8" --release --min-api 24 --lib "$PL" --output "$T/stage" $(find "$T/classes" -name '*.class')
 (cd app/assets && zip -q -0 -r -X "$T/assets/assets.zip" .)

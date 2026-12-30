@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the native parts that the Android version bundles, for one processor type:
 # SDL3 (window and touch) and the llama.cpp server (local AI). Sources are pinned by hash.
-# usage: ANDROID_NDK_HOME=... tools/android_libs.sh <arm64-v8a|armeabi-v7a|x86_64> [sdl|engine]
+# usage: ANDROID_NDK_HOME=... tools/android_libs.sh <arm64-v8a|armeabi-v7a|x86_64> [sdl|engine|source]
 set -e
 cd "$(dirname "$0")/.."; ABI=$1; WHAT=${2:-all}; ROOT=$PWD/target/android; OUT=$ROOT/lib/$ABI; SRC=$ROOT/src; mkdir -p "$OUT" "$SRC"
 : "${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to NDK 28.2.13676358}"
@@ -12,6 +12,7 @@ STRIP=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/llvm-strip)
 CM=(-G Ninja -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" -DANDROID_ABI="$ABI" -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DCMAKE_BUILD_TYPE=Release)
 if [ "$WHAT" != engine ]; then
   get sdl https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz 60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427
+  [ "$WHAT" = source ] && exit
   cmake -S "$SRC/sdl" -B "$ROOT/sdl-$ABI" "${CM[@]}" -DANDROID_PLATFORM=android-24 -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_AUDIO=OFF -DSDL_CAMERA=OFF -DSDL_GPU=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF >/dev/null
   cmake --build "$ROOT/sdl-$ABI"; cp -L "$ROOT/sdl-$ABI/libSDL3.so" "$OUT/"; "$STRIP" "$OUT/libSDL3.so"
 fi

@@ -61,3 +61,11 @@ pub fn protect(s: &str, back: bool) -> Option<String> {
     if back { let mut d: Vec<u8> = s.as_bytes().chunks_exact(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap_or("0"), 16).unwrap_or(0)).collect(); if d.len() < 28 { return None; } let mut c = d.split_off(12); let n = Nonce::try_assume_unique_for_key(&d).ok()?; let p = key.open_in_place(n, Aad::empty(), &mut c).ok()?; String::from_utf8(p.to_vec()).ok() }
     else { let mut n = [0u8; 12]; rnd.fill(&mut n).ok()?; let mut c = s.as_bytes().to_vec(); key.seal_in_place_append_tag(Nonce::assume_unique_for_key(n), Aad::empty(), &mut c).ok()?; Some(n.iter().chain(&c).map(|b| format!("{b:02x}")).collect()) }
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests {
+    use super::*;
+    /// Needs the network: a wrong key must be refused by the real service, which proves that the secure connection works.
+    #[test] #[ignore]
+    fn google_answers() { let (s, b) = request(&Host::Google("wrong-key".into()), "GET", "/v1beta/models", None).unwrap(); assert!(s == 400 || s == 401 || s == 403, "{s} {b}"); }
+}
