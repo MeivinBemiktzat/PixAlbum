@@ -41,7 +41,7 @@ print("content from", top, "to", bot, "scale", K); U = W / K; VH = (bot - top) /
 def at(x, y, up=False): tap(x * K, (bot - y * K) if up else (top + y * K))
 def nav(k): at(U - U / 7 * (k + 0.5), 31, True); time.sleep(1.5)
 
-print("-- choose a folder"); at(U - 100, 14 + 224 - 44); time.sleep(4); shot("folder-ask")
+print("-- choose a folder"); at(U - 100, 14 + 224 - 44); time.sleep(4); sh("input", "text", "Family"); time.sleep(2); shot("name"); sh("input", "keyevent", "BACK"); time.sleep(2); at(U / 2 + 75, VH / 2 + 86); time.sleep(4); shot("folder-ask"); check(not front(), "the system asks for pictures")
 model = sh("getprop", "ro.product.model").strip(); inside = False
 for k in range(16):
     if front() and k > 1: break
